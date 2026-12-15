@@ -963,7 +963,7 @@ class App {
           <option value="balanced">Balanced</option>
           <option value="strict">Strict — catches slight softness</option>
         </select>
-        <div class="hint">Blur is scored from high-frequency detail in each thumbnail. Very low-detail subjects (e.g. clear sky) can score low too.</div>
+        <div class="hint">Blur is scored from high-frequency detail in the sharpest subject region of each thumbnail, or a center square when detail fills the frame. Very low-detail subjects (e.g. clear sky) can score low too.</div>
       </div>
       <label class="check"><input type="checkbox" id="blur-skip-picked" checked /> Skip photos already flagged as picks</label>
     `;

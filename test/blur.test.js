@@ -68,6 +68,40 @@ test('blur: sharpnessScore separates sharp from blurred images', async () => {
   assert.ok((await analyzeImage(blurryBuf, BLUR_THRESHOLDS.balanced)).blurry === true);
 });
 
+test('blur: focuses on a subject on a mostly empty background', async () => {
+  const bg = await sharp({ create: { width: 800, height: 600, channels: 3, background: '#8a9aa8' } })
+    .jpeg()
+    .toBuffer();
+  const subject = await sharp(checkerBuffer(200, 160, 5), { raw: { width: 200, height: 160, channels: 3 } })
+    .jpeg({ quality: 95 })
+    .toBuffer();
+  const subjectBlur = await sharp(subject).blur(4).jpeg({ quality: 95 }).toBuffer();
+  const sharpComposite = await sharp(bg).composite([{ input: subject, left: 500, top: 80 }]).jpeg({ quality: 95 }).toBuffer();
+  const blurComposite = await sharp(bg).composite([{ input: subjectBlur, left: 500, top: 80 }]).jpeg({ quality: 95 }).toBuffer();
+
+  const sharpAnalysis = await analyzeImage(sharpComposite, BLUR_THRESHOLDS.balanced);
+  const blurAnalysis = await analyzeImage(blurComposite, BLUR_THRESHOLDS.balanced);
+  assert.equal(sharpAnalysis.focus, 'subject');
+  assert.equal(sharpAnalysis.blurry, false);
+  assert.equal(blurAnalysis.blurry, true);
+  assert.ok(sharpAnalysis.score > blurAnalysis.score * 5, `sharp ${sharpAnalysis.score} vs blurry ${blurAnalysis.score}`);
+  assert.ok(sharpAnalysis.score > sharpAnalysis.globalScore * 2, 'subject score should not be diluted by the empty background');
+});
+
+test('blur: uses a center square when detail fills the frame', async () => {
+  const raw = checkerBuffer(800, 600, 5);
+  const fullSharp = await sharp(raw, { raw: { width: 800, height: 600, channels: 3 } })
+    .jpeg({ quality: 95 })
+    .toBuffer();
+  const fullBlur = await sharp(fullSharp).blur(4).jpeg({ quality: 95 }).toBuffer();
+  const sharpAnalysis = await analyzeImage(fullSharp, BLUR_THRESHOLDS.balanced);
+  const blurAnalysis = await analyzeImage(fullBlur, BLUR_THRESHOLDS.balanced);
+  assert.equal(sharpAnalysis.focus, 'center');
+  assert.equal(sharpAnalysis.blurry, false);
+  assert.equal(blurAnalysis.blurry, true);
+  assert.ok(sharpAnalysis.score > blurAnalysis.score * 5, `sharp ${sharpAnalysis.score} vs blurry ${blurAnalysis.score}`);
+});
+
 test('blur: findBlurryPhotos flags blurry photos and skips picks', async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'editawr-blur-'));
   const libDir = path.join(dir, 'lib');
