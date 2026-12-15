@@ -25,7 +25,7 @@ for (const [from, to] of copies) {
   for (const name of fs.readdirSync(src)) {
     const s = path.join(src, name);
     const d = path.join(dst, name);
-    if (!fs.statSync(s).isFile()) continue;
+    if (!fs.existsSync(s) || !fs.statSync(s).isFile()) continue;
     const a = fs.statSync(s);
     const b = fs.existsSync(d) ? fs.statSync(d) : null;
     if (b && b.size === a.size && b.mtimeMs >= a.mtimeMs) continue;

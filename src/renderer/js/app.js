@@ -1,7 +1,7 @@
 /** App shell: library, sidebar, shortcuts, settings, menu wiring. */
 import {
   state, subscribe, setPhotos, upsertPhoto, setMode, setActive, toggleSelect, selectRange,
-  visiblePhotos, notify, patchPhotoLocal, getPhoto, setFilter, setSort, setScan,
+  visiblePhotos, allPhotoGroups, inFolderScope, notify, patchPhotoLocal, getPhoto, setFilter, setSort, setScan,
   setFolderRecursive,
 } from './state.js';
 import { PhotoGrid } from './grid.js';
@@ -94,6 +94,7 @@ class App {
       }, 4000);
     });
     $('scan-fast')?.addEventListener('click', () => this.speedUpScan());
+    $('btn-find-blurry')?.addEventListener('click', () => this.openBlurDetect());
     $('folder-up')?.addEventListener('click', () => this.goUpFolder());
     $('folder-recursive')?.addEventListener('change', (e) => this.setFolderRecursive(e.target.checked));
     $('btn-folders-refresh')?.addEventListener('click', () => this.refreshFolderTree(true));
@@ -171,9 +172,12 @@ class App {
 
     window.api.library.onPhoto((photo) => {
       upsertPhoto(photo);
-      if (this.editor.isOpen && this.editor.rel === photo.rel) {
-        this.editor.entry = photo;
-        this.editor.renderFilmstrip();
+      if (this.editor.isOpen) {
+        if (this.editor.rel === photo.rel) {
+          this.editor.entry = photo;
+          this.editor._syncHeader?.();
+        }
+        this.editor._syncFormatToggle?.();
       }
     });
 
@@ -253,7 +257,10 @@ class App {
     if (reason === 'photos' || reason === 'photo' || reason === 'filter' || reason === 'sort') {
       this.scheduleGridRefresh();
       this.updateTopbar();
-      if (this.editor.isOpen) this.editor.renderFilmstrip();
+      if (this.editor.isOpen) {
+        this.editor._syncFormatToggle?.();
+        this.editor.renderFilmstrip();
+      }
     }
     if (reason === 'selection') {
       this.grid.updateSelection();
@@ -921,6 +928,124 @@ class App {
     toast('Library opened', `${formatCount(res.photos?.length || 0)} photos · ${res.root}`, 'success');
   }
 
+  openBlurDetect() {
+    if (!state.libraryRoot) return;
+    // Scope to the folder view (including subfolders when enabled), ignoring
+    // sidebar search/filters so repeat scans always cover the same set.
+    const photos = allPhotoGroups().filter((p) => inFolderScope(p.rel) && !p.missing);
+    if (!photos.length) {
+      toast('No photos to analyze', 'Open a folder with photos first.', 'info', 3000);
+      return;
+    }
+    const rels = photos.map((p) => p.rel);
+    const scope = state.folder === null ? 'All photos' : this.folderLabel(state.folder);
+    const recursive = state.folderRecursive && state.folder !== null ? ', including subfolders' : '';
+    let savedSensitivity = 'balanced';
+    try {
+      savedSensitivity = localStorage.getItem('editawr.blurSensitivity') || 'balanced';
+    } catch {
+      /* ignore */
+    }
+    if (!['lenient', 'balanced', 'strict'].includes(savedSensitivity)) savedSensitivity = 'balanced';
+
+    const body = document.createElement('div');
+    body.innerHTML = `
+      <div class="hint" style="font-size:12.5px;line-height:1.6;color:var(--text-2)">
+        Analyze <b>${formatCount(rels.length)}</b> photo${rels.length === 1 ? '' : 's'} in the current folder view
+        (<b>${escapeHtml(scope)}</b>${recursive}). Blurry photos are marked as rejected in the catalog; existing
+        picks are left alone unless you uncheck the option below. Running this again replaces previous blur-based
+        rejections in this view, while manual picks/rejects are kept.
+      </div>
+      <div class="field">
+        <label>Sensitivity</label>
+        <select id="blur-sensitivity">
+          <option value="lenient">Lenient — only obvious blur</option>
+          <option value="balanced">Balanced</option>
+          <option value="strict">Strict — catches slight softness</option>
+        </select>
+        <div class="hint">Blur is scored from high-frequency detail in each thumbnail. Very low-detail subjects (e.g. clear sky) can score low too.</div>
+      </div>
+      <label class="check"><input type="checkbox" id="blur-skip-picked" checked /> Skip photos already flagged as picks</label>
+    `;
+    body.querySelector('#blur-sensitivity').value = savedSensitivity;
+
+    let running = false;
+    let offProgress = null;
+    openModal({
+      title: 'Find blurry photos',
+      body,
+      actions: [
+        { label: 'Cancel' },
+        {
+          label: 'Find blurry',
+          kind: 'primary',
+          onClick: async ({ body: bodyEl }) => {
+            if (running) return true;
+            running = true;
+            const primary = bodyEl.closest('.modal')?.querySelector('.btn.primary');
+            if (primary) primary.disabled = true;
+            const sensitivity = bodyEl.querySelector('#blur-sensitivity')?.value || 'balanced';
+            const skipPicked = bodyEl.querySelector('#blur-skip-picked')?.checked !== false;
+            try {
+              localStorage.setItem('editawr.blurSensitivity', sensitivity);
+            } catch {
+              /* ignore */
+            }
+            bodyEl.innerHTML = `
+              <div class="hint" style="font-size:12.5px;line-height:1.6;color:var(--text-2)">
+                Checking <b>${formatCount(rels.length)}</b> photo${rels.length === 1 ? '' : 's'} in <b>${escapeHtml(scope)}</b>…
+              </div>
+              <div class="bar" style="height:6px;background:var(--bg-3);border-radius:3px;overflow:hidden">
+                <div id="blur-fill" class="fill" style="height:100%;width:0%;background:linear-gradient(90deg,var(--accent-2),var(--accent));transition:width .15s ease"></div>
+              </div>
+              <div id="blur-status" class="muted" style="font-size:11.5px">Preparing…</div>
+              <div id="blur-counts" class="muted" style="font-size:11px;color:var(--text-3)"></div>
+            `;
+            offProgress = window.api.library.onBlurProgress((p) => {
+              const fill = bodyEl.querySelector('#blur-fill');
+              const status = bodyEl.querySelector('#blur-status');
+              const counts = bodyEl.querySelector('#blur-counts');
+              const pct = p.total ? Math.round((p.done / p.total) * 100) : 0;
+              if (fill) fill.style.width = `${pct}%`;
+              if (status) status.textContent = `Analyzing… ${formatCount(p.done)} / ${formatCount(p.total)}`;
+              if (counts) {
+                counts.textContent =
+                  `Detected ${formatCount(p.blurry || 0)} blurry · ${formatCount(p.flagged || 0)} newly marked as rejected` +
+                  (p.failed ? ` · ${formatCount(p.failed)} failed` : '');
+              }
+            });
+            try {
+              const res = await window.api.library.findBlurry({ rels, sensitivity, skipPicked });
+              if (res.cancelled) {
+                toast('Blur check cancelled', `${formatCount(res.flagged || 0)} photo(s) marked as rejected before stopping.`, 'info', 6000);
+              } else if (res.blurry) {
+                const parts = [];
+                if (res.flagged) parts.push(`${formatCount(res.flagged)} newly marked as rejected`);
+                if (res.alreadyRejected) parts.push(`${formatCount(res.alreadyRejected)} already rejected`);
+                if (res.failed) parts.push(`${formatCount(res.failed)} failed`);
+                toast('Blurry photos detected', `${formatCount(res.blurry)} blurry of ${formatCount(res.scanned)} scanned: ${parts.join(' · ') || 'flag updated'}.`, 'success', 7000);
+              } else {
+                toast('No blurry photos detected', `${formatCount(res.scanned)} photo(s) analyzed.`, 'success', 5000);
+              }
+            } catch (err) {
+              toast('Blur detection failed', err.message, 'error', 7000);
+            } finally {
+              offProgress?.();
+              offProgress = null;
+              running = false;
+            }
+            return false;
+          },
+        },
+      ],
+      onClose: () => {
+        offProgress?.();
+        offProgress = null;
+        if (running) window.api.library.cancelBlur?.().catch(() => {});
+      },
+    });
+  }
+
   async rescan() {
     if (!state.libraryRoot) return this.openLibraryChooser();
     try {
@@ -1081,7 +1206,7 @@ class App {
         <label>About</label>
         <div class="hint">
           EditAWr ${escapeHtml(state.appInfo?.version || '')} · Electron ${escapeHtml(state.appInfo?.electron || '')} · Chromium ${escapeHtml(state.appInfo?.chrome || '')}<br />
-          RAW: LibRaw (WebAssembly) · decode: ${escapeHtml(this.editor.sourceMode || '—')} · denoise/sharpening: GPU shaders<br />
+          RAW: LibRaw (WebAssembly) · decode: ${escapeHtml(this.editor.sourceMode || '—')} · sharpening: GPU shaders<br />
           Data folder: <span class="mono">${escapeHtml(state.appInfo?.userData || '')}</span>
         </div>
       </div>
@@ -1210,8 +1335,7 @@ class App {
         Sensor data is demosaiced in a worker by LibRaw (WebAssembly) at 16-bit precision and edited in a linear GPU pipeline.</p>
         <p><b>Nikon HE / HE* compression:</b> LibRaw cannot demosaic these files yet. EditAWr detects the compression from the Nikon makernote and automatically edits the embedded <i>full-size</i> JPEG preview instead. The preview badge in the editor tells you which path was used.</p>
         <p><b>Standard images:</b> JPEG, PNG, WebP, AVIF, BMP, GIF and TIFF. TIFF is converted to an sRGB preview by sharp; HEIC is attempted through sharp/libheif (system codec support varies — HEVC-compressed iPhone HEICs usually fail).</p>
-        <p><b>Packages:</b> sharp (thumbnails, TIFF/JPEG encoding) · exifr (metadata) · LibRaw-Wasm (RAW demosaic) · WebGL2 shaders (tone, colour, denoise, sharpening).</p>
-        <p><b>Denoise:</b> a GPU edge-aware non-local-means filter, not a neural network — no model download, fully offline. It is tuned to behave like a detail-preserving denoiser; the amount/detail sliders trade noise against texture.</p>
+        <p><b>Packages:</b> sharp (thumbnails, TIFF/JPEG encoding) · exifr (metadata) · LibRaw-Wasm (RAW demosaic) · WebGL2 shaders (tone, colour, sharpening).</p>
       </div>`,
       actions: [{ label: 'Close' }],
     });

@@ -24,6 +24,150 @@ export const state = {
 
 const subs = new Set();
 
+const JPEG_EXT = new Set(['.jpg', '.jpeg']);
+
+function fileExt(rel) {
+  const m = /\.([^./\\]+)$/.exec(String(rel || ''));
+  return m ? `.${m[1].toLowerCase()}` : '';
+}
+
+/** Pair a JPEG and a RAW that share a folder + basename (case-insensitive). */
+function pairKey(rel) {
+  const value = String(rel || '');
+  const cut = value.lastIndexOf('/');
+  const dir = cut >= 0 ? value.slice(0, cut) : '';
+  const name = cut >= 0 ? value.slice(cut + 1) : value;
+  const dot = name.lastIndexOf('.');
+  const base = dot > 0 ? name.slice(0, dot) : name;
+  return `${dir.toLowerCase()}/${base.toLowerCase()}`;
+}
+
+function singleGroup(entry) {
+  const isRaw = !!entry.isRaw;
+  const available = !entry.missing;
+  const isJpeg = !isRaw && JPEG_EXT.has(fileExt(entry.rel)) && available;
+  return {
+    ...entry,
+    rel: entry.rel,
+    name: entry.name,
+    thumbRel: entry.rel,
+    thumbUrl: entry.thumbUrl || null,
+    thumbFailed: !!entry.thumbFailed,
+    rawRel: isRaw && available ? entry.rel : null,
+    jpegRel: isJpeg ? entry.rel : null,
+    hasRaw: isRaw && available,
+    paired: false,
+    isRaw,
+    rawName: isRaw ? entry.name : null,
+    jpegName: isJpeg ? entry.name : null,
+    editSummary: Number(entry.editSummary) || 0,
+  };
+}
+
+function combinePair(raw, jpg) {
+  const candidates = [jpg, raw];
+  const withThumb = candidates.find((e) => e.thumbUrl);
+  const thumbEntry = withThumb || candidates.find((e) => !e.thumbFailed) || jpg;
+  const meta =
+    raw.metaLoaded === true
+      ? raw
+      : jpg.metaLoaded === true
+        ? jpg
+        : raw;
+  return {
+    ...raw,
+    rel: raw.rel, // paired items default to editing the RAW
+    name: jpg.name,
+    rawName: raw.name,
+    jpegName: jpg.name,
+    rawRel: raw.rel,
+    jpegRel: jpg.rel,
+    hasRaw: true,
+    paired: true,
+    isRaw: true,
+    thumbRel: thumbEntry.rel,
+    thumbUrl: thumbEntry.thumbUrl || null,
+    thumbFailed: candidates.every((e) => e.thumbFailed && !e.thumbUrl),
+    rating: Math.max(Number(raw.rating) || 0, Number(jpg.rating) || 0),
+    flag: raw.flag || jpg.flag || null,
+    editSummary: Math.max(Number(raw.editSummary) || 0, Number(jpg.editSummary) || 0),
+    // Prefer loaded metadata (RAW when both are loaded), keep raw rating/flags.
+    capturedAt: meta.capturedAt || raw.capturedAt || jpg.capturedAt,
+    capturedOffset: meta.capturedOffset ?? raw.capturedOffset ?? jpg.capturedOffset ?? null,
+    capturedEpoch: meta.capturedEpoch || raw.capturedEpoch || jpg.capturedEpoch,
+    dateSource: meta.dateSource || raw.dateSource,
+    orientation: meta.orientation || raw.orientation || 1,
+    camera: meta.camera || raw.camera || jpg.camera || null,
+    lens: meta.lens || raw.lens || jpg.lens || null,
+    iso: meta.iso ?? raw.iso ?? jpg.iso ?? null,
+    aperture: meta.aperture ?? raw.aperture ?? jpg.aperture ?? null,
+    shutter: meta.shutter ?? raw.shutter ?? jpg.shutter ?? null,
+    focalLength: meta.focalLength ?? raw.focalLength ?? jpg.focalLength ?? null,
+    width: meta.width || raw.width || jpg.width || null,
+    height: meta.height || raw.height || jpg.height || null,
+  };
+}
+
+function buildGroups(photos) {
+  const buckets = new Map();
+  for (const entry of photos) {
+    if (!entry || !entry.rel) continue;
+    const key = pairKey(entry.rel);
+    let bucket = buckets.get(key);
+    if (!bucket) {
+      bucket = [];
+      buckets.set(key, bucket);
+    }
+    bucket.push(entry);
+  }
+
+  const list = [];
+  const byRel = new Map();
+  const add = (group, members) => {
+    list.push(group);
+    for (const member of members) if (member?.rel) byRel.set(member.rel, group);
+  };
+
+  for (const bucket of buckets.values()) {
+    const raw = bucket.find((e) => e.isRaw && !e.missing) || bucket.find((e) => e.isRaw);
+    const jpg =
+      bucket.find((e) => !e.isRaw && JPEG_EXT.has(fileExt(e.rel)) && !e.missing) ||
+      bucket.find((e) => !e.isRaw && JPEG_EXT.has(fileExt(e.rel)));
+    if (raw && jpg && !raw.missing && !jpg.missing) {
+      const group = combinePair(raw, jpg);
+      add(group, [raw, jpg]);
+      for (const extra of bucket) {
+        if (extra !== raw && extra !== jpg) add(singleGroup(extra), [extra]);
+      }
+    } else {
+      for (const entry of bucket) add(singleGroup(entry), [entry]);
+    }
+  }
+  return { list, byRel };
+}
+
+let groupCache = null;
+
+function invalidateGroups() {
+  groupCache = null;
+}
+
+function getGroups() {
+  if (!groupCache) groupCache = buildGroups(state.photos);
+  return groupCache;
+}
+
+/** Combined JPEG+RAW entries (or single files when unpaired). */
+export function allPhotoGroups() {
+  return getGroups().list;
+}
+
+/** Resolve a group from either the RAW or JPEG rel (or any file rel). */
+export function groupForRel(rel) {
+  if (!rel) return null;
+  return getGroups().byRel.get(rel) || null;
+}
+
 export function subscribe(fn) {
   subs.add(fn);
   return () => subs.delete(fn);
@@ -57,6 +201,7 @@ export function setPhotos(list, reason = 'snapshot') {
   for (const p of list) byRel.set(p.rel, p);
   state.photos = list;
   state.byRel = byRel;
+  invalidateGroups();
   for (const rel of [...state.selected]) if (!byRel.has(rel)) state.selected.delete(rel);
   if (state.activeRel && !byRel.has(state.activeRel)) state.activeRel = null;
   notify('photos', { reason });
@@ -68,6 +213,7 @@ export function upsertPhoto(photo) {
   const idx = state.photos.findIndex((p) => p.rel === photo.rel);
   if (idx >= 0) state.photos[idx] = photo;
   else state.photos.push(photo);
+  invalidateGroups();
   notify('photo', { rel: photo.rel });
 }
 
@@ -78,6 +224,7 @@ export function patchPhotoLocal(rel, patch) {
   state.byRel.set(rel, next);
   const idx = state.photos.findIndex((p) => p.rel === rel);
   if (idx >= 0) state.photos[idx] = next;
+  invalidateGroups();
   notify('photo', { rel });
 }
 
@@ -163,14 +310,14 @@ function matches(p) {
   if (f.raw === 'edited' && !(p.editSummary > 0)) return false;
   const q = f.search.trim().toLowerCase();
   if (q) {
-    const hay = `${p.name} ${p.camera || ''} ${p.lens || ''} ${p.capturedAt || ''} ${p.rel}`.toLowerCase();
+    const hay = `${p.name} ${p.rawName || ''} ${p.jpegName || ''} ${p.camera || ''} ${p.lens || ''} ${p.capturedAt || ''} ${p.rel} ${p.rawRel || ''} ${p.jpegRel || ''}`.toLowerCase();
     if (!hay.includes(q)) return false;
   }
   return true;
 }
 
 export function visiblePhotos() {
-  const list = state.photos.filter((p) => inFolderScope(p.rel) && matches(p));
+  const list = getGroups().list.filter((p) => inFolderScope(p.rel) && matches(p));
   const s = state.sort;
   if (s === 'name-asc') list.sort((a, b) => String(a.name).localeCompare(String(b.name), undefined, { numeric: true }));
   else if (s === 'date-asc') list.sort((a, b) => (a.capturedEpoch || 0) - (b.capturedEpoch || 0));

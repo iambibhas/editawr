@@ -234,7 +234,7 @@ async function main() {
     // Push every slider hard and make sure the pipeline still renders.
     await js(`(() => {
       const e = window.__editawr.editor;
-      Object.assign(e.edits, { exposure: 0.9, contrast: 22, highlights: -55, shadows: 40, whites: 12, blacks: -14, temp: 18, tint: -8, vibrance: 30, saturation: 10, clarity: 28, texture: 20, dehaze: 12, denoise: 60, denoiseDetail: 45, colorNR: 55, sharpenAmount: 80, sharpenMasking: 35, vignette: -20, grain: 15 });
+      Object.assign(e.edits, { exposure: 0.9, contrast: 22, highlights: -55, shadows: 40, whites: 12, blacks: -14, temp: 18, tint: -8, vibrance: 30, saturation: 10, clarity: 28, texture: 20, dehaze: 12, sharpenAmount: 80, sharpenMasking: 35, vignette: -20, grain: 15 });
       e._syncSliders(); e.requestRender(); return true;
     })()`);
     await new Promise((r) => setTimeout(r, 2500));

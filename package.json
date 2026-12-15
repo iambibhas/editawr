@@ -1,13 +1,14 @@
 {
   "name": "editawr",
   "version": "0.1.2",
-  "description": "EditAWr \u00e2\u20ac\u201d RAW-first photo organizer and editor (SD import, NEF, GPU denoise, sharpening)",
+  "description": "EditAWr â€” RAW-first photo organizer and editor (SD import, NEF, GPU editing, sharpening)",
   "main": "src/main/main.js",
   "private": true,
   "scripts": {
     "start": "node scripts/vendor.js && electron .",
     "dev": "node scripts/vendor.js && electron . --dev",
     "test": "node --test",
+    "check:he-support": "node scripts/check-he-support.js",
     "test:e2e": "node scripts/vendor.js && electron scripts/e2e-app.js",
     "vendor": "node scripts/vendor.js",
     "postinstall": "node scripts/vendor.js",
@@ -19,7 +20,6 @@
     "raw",
     "nef",
     "photo",
-    "denoise",
     "lightroom"
   ],
   "license": "MIT",

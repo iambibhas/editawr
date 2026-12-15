@@ -4,7 +4,7 @@
  *   pass 1  point operations in linear light (WB, exposure, highlight recovery,
  *           shadows), then output-referred tone/colour (levels, contrast,
  *           vibrance, dehaze)
- *   pass 2  neighbourhood operations (denoise, clarity/texture, sharpening,
+ *   pass 2  neighbourhood operations (clarity/texture, sharpening,
  *           vignette, grain) in display-referred space
  *
  * Source can be 8-bit sRGB (JPEG/PNG or embedded RAW preview) or 16-bit linear
@@ -209,9 +209,6 @@ uniform sampler2D uTex;
 uniform vec2 uTexel;
 uniform float uDpr;
 uniform int uFast;
-uniform float uDenoise;
-uniform float uDenoiseDetail;
-uniform float uColorNR;
 uniform float uClarity;
 uniform float uTexture;
 uniform float uSharpen;
@@ -226,29 +223,9 @@ const vec2 K8[8] = vec2[8](
   vec2(0.7071, 0.7071), vec2(-0.7071, 0.7071), vec2(0.7071, -0.7071), vec2(-0.7071, -0.7071)
 );
 
-// Wider kernel for the wavelet scales: a single 8-tap ring is too sparse at
-// large radii and leaves residual grain in the reconstructed low-pass.
-const vec2 K16[16] = vec2[16](
-  vec2(1.0, 0.0), vec2(-1.0, 0.0), vec2(0.0, 1.0), vec2(0.0, -1.0),
-  vec2(0.7071, 0.7071), vec2(-0.7071, 0.7071), vec2(0.7071, -0.7071), vec2(-0.7071, -0.7071),
-  vec2(1.4142, 0.0), vec2(-1.4142, 0.0), vec2(0.0, 1.4142), vec2(0.0, -1.4142),
-  vec2(1.0, 1.0), vec2(-1.0, 1.0), vec2(1.0, -1.0), vec2(-1.0, -1.0)
-);
-
 float luma(vec3 c) { return dot(c, vec3(0.2126, 0.7152, 0.0722)); }
 vec3 tap(vec2 uv) { return texture(uTex, uv).rgb; }
 float tapLuma(vec2 uv) { return luma(tap(uv)); }
-
-vec3 ycc(vec3 c) {
-  return vec3(
-    dot(c, vec3(0.25, 0.5, 0.25)),
-    dot(c, vec3(0.5, 0.0, -0.5)),
-    dot(c, vec3(-0.25, 0.5, -0.25))
-  );
-}
-vec3 yccInv(vec3 v) {
-  return vec3(v.x + v.y - v.z, v.x + v.z, v.x - v.y - v.z);
-}
 
 float blurLuma(vec2 uv, float radiusPx) {
   float s = tapLuma(uv);
@@ -260,118 +237,6 @@ float blurLuma(vec2 uv, float radiusPx) {
     ws += w;
   }
   return s / ws;
-}
-
-float blurLumaHQ(vec2 uv, float radiusPx) {
-  float s = tapLuma(uv) * 1.4;
-  float ws = 1.4;
-  int taps = uFast == 1 ? 8 : 16;
-  for (int i = 0; i < 16; i++) {
-    if (i >= taps) break;
-    float w = (i < 8) ? ((i % 2 == 0) ? 1.0 : 0.72) : 0.55;
-    s += tapLuma(uv + K16[i] * radiusPx * uTexel) * w;
-    ws += w;
-  }
-  return s / ws;
-}
-
-float bilateralLuma(vec2 uv, float radiusPx, float sigma, float guide) {
-  float s = tapLuma(uv);
-  float ws = 1.0;
-  for (int i = 0; i < 8; i++) {
-    if (uFast == 1 && i >= 4) break;
-    float y = tapLuma(uv + K8[i] * radiusPx * uTexel);
-    float w = exp(-abs(y - guide) / max(sigma, 0.004));
-    s += y * w;
-    ws += w;
-  }
-  return s / ws;
-}
-
-// Garrote-style wavelet coefficient shrinkage. Small coefficients (noise) are
-// zeroed, large ones (edges/texture) survive almost untouched, and unlike a
-// soft threshold there is no constant offset that would shift local tone.
-float shrinkCoeff(float d, float t) {
-  float ad = abs(d);
-  if (ad <= t) return 0.0;
-  return sign(d) * (ad - (t * t) / ad);
-}
-
-// Luma-guided chroma blur: smooths colour noise without bleeding across edges.
-vec3 chromaBlur(vec2 uv, float radiusPx, float guide) {
-  vec3 sum = vec3(0.0);
-  float wsum = 0.0;
-  for (int i = 0; i < 8; i++) {
-    if (uFast == 1 && i >= 4) break;
-    vec3 s = tap(uv + K8[i] * radiusPx * uTexel);
-    float dy = abs(luma(s) - guide);
-    float w = exp(-dy / 0.05);
-    sum += s * w;
-    wsum += w;
-  }
-  return wsum > 0.0 ? sum / wsum : tap(uv);
-}
-
-vec3 denoiseColor(vec3 c, vec2 uv) {
-  float amt = clamp(uDenoise / 100.0, 0.0, 1.0);
-  float camt = clamp(uColorNR / 100.0, 0.0, 1.0);
-  if (amt < 0.002 && camt < 0.002) return c;
-
-  float dpr = max(uDpr, 1.0);
-  float Y0 = luma(c);
-  float Y = Y0;
-  float detail = clamp(uDenoiseDetail / 100.0, 0.0, 1.0);
-
-  if (amt > 0.002) {
-    // Two-scale a-trous denoise. Coarser detail bands are deliberately NOT
-    // shrunk: zeroing them near a hard edge leaves the wide low-pass
-    // un-cancelled, which shows up as a broad bright/dark halo (and as
-    // posterised blobs on compressed previews). b3 is computed only as a
-    // wide edge detector so the two working bands are protected there.
-    float r1 = mix(1.0, 1.8, amt) * dpr;
-    float b1 = blurLumaHQ(uv, r1);
-    float b2 = blurLumaHQ(uv, r1 * 2.0);
-    float b3 = blurLumaHQ(uv, r1 * 4.0);
-    float d1 = Y0 - b1;
-    float d2 = b1 - b2;
-
-    float noiseGate = mix(0.020, 0.120, amt) * 1.2;
-    float fineEdge = max(abs(d1) - noiseGate, 0.0);
-    float coarseEdge = max(abs(b1 - b3) - noiseGate, 0.0);
-    float structure = smoothstep(
-      0.030, 0.180,
-      abs(d2) + coarseEdge * 1.5 + fineEdge * 1.2
-    );
-    float preserve = mix(1.0, 0.035, structure * (0.55 + 0.45 * detail));
-
-    float sigma = mix(0.012, 0.14, amt);
-    float t1 = sigma * 1.15 * preserve * mix(1.0, 0.50, detail);
-    float t2 = sigma * 0.85 * preserve * mix(1.0, 0.60, detail);
-
-    float den = b2 + shrinkCoeff(d2, t2) + shrinkCoeff(d1, t1);
-    // Clean up whatever survives the wavelet, but only in flat areas.
-    float smoothLuma = bilateralLuma(uv, 1.15 * dpr, 0.020, den);
-    den = mix(den, smoothLuma, amt * 0.45 * (1.0 - structure));
-    Y = clamp(mix(Y0, den, smoothstep(0.0, 0.10, amt)), 0.0, 1.0);
-  }
-
-  vec3 outC = c * (Y / max(Y0, 1e-4));
-
-  if (camt > 0.002) {
-    float radius = mix(3.0, 10.0, max(amt, 0.35)) * dpr;
-    vec3 bC1 = chromaBlur(uv, radius, Y);
-    vec3 bC2 = chromaBlur(uv, radius * 2.2, Y);
-    vec3 blurred = mix(bC1, bC2, 0.5);
-    vec3 yccC = ycc(outC);
-    vec3 yccB = ycc(blurred);
-    float Co = mix(yccC.y, yccB.y, camt);
-    float Cg = mix(yccC.z, yccB.z, camt);
-    // Keep YCoCg's own luma component: mixing Rec.709 luma with YCoCg chroma
-    // shifts brightness/colour when color noise reduction is applied.
-    outC = yccInv(vec3(yccC.x, Co, Cg));
-  }
-
-  return clamp(outC, 0.0, 1.0);
 }
 
 vec3 applyDetail(vec3 c, vec2 uv) {
@@ -436,7 +301,6 @@ float hash21(vec2 p) {
 
 void main() {
   vec3 c = texture(uTex, vUv).rgb;
-  c = denoiseColor(c, vUv);
   c = applyDetail(c, vUv);
   c = applySharpen(c, vUv);
 
@@ -663,17 +527,9 @@ export class GLPipeline {
     this._ensureTarget(w, h);
   }
 
-  render({ edits, map, rotation = 0, dpr = 1, fast = false }) {
+  _renderPointPass(w, h, { edits, map, rotation }) {
     const gl = this.gl;
-    if (!gl || this.dead || !this.source) return false;
-    const w = this.canvas.width;
-    const h = this.canvas.height;
-    if (!w || !h) return false;
-    this._ensureTarget(w, h);
-
     const rot = ((Math.round(rotation / 90) % 4) + 4) % 4;
-
-    // ---- pass 1 -------------------------------------------------------
     const isU16 = this.source.kind !== 'u8';
     const prog1 = isU16 ? this.prog1u16 : this.prog1;
     const loc1 = isU16 ? this.loc1u16 : this.loc1;
@@ -703,6 +559,20 @@ export class GLPipeline {
     gl.uniform1f(loc1.uDehaze, e.dehaze);
 
     gl.drawArrays(gl.TRIANGLES, 0, 3);
+  }
+
+  render({ edits, map, rotation = 0, dpr = 1, fast = false }) {
+    const gl = this.gl;
+    if (!gl || this.dead || !this.source) return false;
+    const w = this.canvas.width;
+    const h = this.canvas.height;
+    if (!w || !h) return false;
+    this._ensureTarget(w, h);
+
+    // ---- pass 1 -------------------------------------------------------
+    this._renderPointPass(w, h, { edits, map, rotation });
+
+    const e = edits;
 
     // ---- pass 2 -------------------------------------------------------
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
@@ -715,9 +585,6 @@ export class GLPipeline {
     gl.uniform2f(this.loc2.uTexel, 1 / w, 1 / h);
     gl.uniform1f(this.loc2.uDpr, dpr);
     gl.uniform1i(this.loc2.uFast, fast ? 1 : 0);
-    gl.uniform1f(this.loc2.uDenoise, e.denoise);
-    gl.uniform1f(this.loc2.uDenoiseDetail, e.denoiseDetail);
-    gl.uniform1f(this.loc2.uColorNR, e.colorNR);
     gl.uniform1f(this.loc2.uClarity, e.clarity);
     gl.uniform1f(this.loc2.uTexture, e.texture);
     gl.uniform1f(this.loc2.uSharpen, e.sharpenAmount);

@@ -119,6 +119,7 @@
             <button class="icon-btn" id="folder-up" title="Up one folder (Alt+↑)">↑</button>
             <div class="crumbs" id="crumbs"></div>
             <span class="toolbar-spacer"></span>
+            <button class="btn ghost" id="btn-find-blurry" title="Detect blurry photos in the current view and mark them as rejects">Find blurry</button>
             <span id="thumb-status" class="status-pill" hidden>
               <span class="mini-spinner"></span>
               <span id="thumb-status-text"></span>
@@ -174,7 +175,13 @@
               <button class="btn primary" id="crop-apply-top">Apply</button>
             </div>
             <div id="canvas-hud">
-              <span id="mode-badge" class="badge" hidden></span>
+              <div class="hud-left">
+                <div id="format-toggle" class="hud-toggle" hidden>
+                  <button data-format="jpeg" title="Edit JPEG">JPG</button>
+                  <button data-format="raw" title="Edit RAW">RAW</button>
+                </div>
+                <span id="mode-badge" class="badge" hidden></span>
+              </div>
               <span id="zoom-label" class="hud-pill">Fit</span>
               <div class="hud-zoom">
                 <button id="zoom-out" title="Zoom out">−</button>

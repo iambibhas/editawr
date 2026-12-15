@@ -55,6 +55,8 @@ contextBridge.exposeInMainWorld('api', {
     stats: () => invoke('library:stats'),
     tree: () => invoke('library:tree'),
     update: (rel, patch) => invoke('library:update', { rel, patch }),
+    findBlurry: (opts) => invoke('library:find-blurry', opts),
+    cancelBlur: () => invoke('library:cancel-blur'),
     removeMissing: () => invoke('library:removeMissing'),
     reveal: (rel) => invoke('library:reveal', { rel }),
     onSnapshot: (cb) => subscribe('library:snapshot', cb),
@@ -65,6 +67,7 @@ contextBridge.exposeInMainWorld('api', {
     onScanTip: (cb) => subscribe('library:scan-tip', cb),
     onScanError: (cb) => subscribe('library:scan-error', cb),
     onStats: (cb) => subscribe('library:stats', cb),
+    onBlurProgress: (cb) => subscribe('library:blur-progress', cb),
   },
 
   thumbs: {

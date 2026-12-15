@@ -14,6 +14,7 @@ const { buildFolderTree } = require('./library');
 const { exportImage } = require('./exporter');
 const { normalizeDateFormat } = require('./template');
 const { formatBytes, normalizeExclusions } = require('./util');
+const { findBlurryPhotos, normalizeThreshold, DEFAULT_SENSITIVITY } = require('./blur');
 
 function registerIpc(ctx) {
   const handle = (channel, fn) => {
@@ -27,6 +28,7 @@ function registerIpc(ctx) {
       }
     });
   };
+  let blurJob = null;
 
   const decorate = (entry) => decorateEntry(ctx.library, entry);
 
@@ -183,6 +185,45 @@ function registerIpc(ctx) {
     const lib = requireLibrary();
     const next = await lib.update(rel, patch || {});
     return next ? decorate(next) : null;
+  });
+
+  handle('library:find-blurry', async (event, { rels, threshold, sensitivity, skipPicked } = {}) => {
+    const lib = requireLibrary();
+    if (blurJob) throw new Error('A blur check is already running');
+    const list = Array.isArray(rels) ? rels.filter((r) => typeof r === 'string' && r) : [];
+    if (!list.length) throw new Error('No photos to analyze');
+    const th = normalizeThreshold(threshold, sensitivity || DEFAULT_SENSITIVITY);
+    const sender = event.sender;
+    const job = { cancelled: false };
+    blurJob = job;
+    let last = 0;
+    try {
+      const summary = await findBlurryPhotos({
+        library: lib,
+        thumbs: ctx.thumbs,
+        rels: list,
+        threshold: th,
+        skipPicked: skipPicked !== false,
+        concurrency: 2,
+        isCancelled: () => job.cancelled || sender.isDestroyed(),
+        onProgress: (p) => {
+          const now = Date.now();
+          if (p.done === p.total || now - last > 80) {
+            last = now;
+            if (!sender.isDestroyed()) sender.send('library:blur-progress', p);
+          }
+        },
+      });
+      return summary;
+    } finally {
+      if (blurJob === job) blurJob = null;
+    }
+  });
+
+  handle('library:cancel-blur', async () => {
+    if (!blurJob) return { cancelled: false };
+    blurJob.cancelled = true;
+    return { cancelled: true };
   });
 
   handle('library:removeMissing', async () => {
@@ -549,7 +590,7 @@ function parseWallDate(wall) {
 
 function summarizeEdits(edits) {
   if (!edits) return null;
-  const keys = ['exposure', 'contrast', 'highlights', 'shadows', 'whites', 'blacks', 'temp', 'tint', 'vibrance', 'saturation', 'clarity', 'texture', 'denoiseAmount', 'sharpenAmount'];
+  const keys = ['exposure', 'contrast', 'highlights', 'shadows', 'whites', 'blacks', 'temp', 'tint', 'vibrance', 'saturation', 'clarity', 'texture', 'sharpenAmount'];
   let count = 0;
   for (const k of keys) if (Math.abs(Number(edits[k]) || 0) > 0.001) count++;
   if (edits.crop) count++;

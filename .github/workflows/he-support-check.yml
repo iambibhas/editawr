@@ -1,0 +1,44 @@
+name: Check LibRaw HE/HE* support
+
+on:
+  schedule:
+    # Daily; GitHub may delay scheduled jobs, so manual dispatch is also enabled.
+    - cron: '17 6 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  check:
+    name: Check upstream HE/HE* decoder
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+      - id: check
+        env:
+          HE_REPORT_PATH: ${{ runner.temp }}/he-support-report.md
+        run: node scripts/check-he-support.js
+      - name: Open issue when HE/HE* support ships
+        if: steps.check.outputs.available == 'true' && steps.check.outputs.bundled_has_he != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          title="LibRaw HE/HE* decoding support is available upstream"
+          if gh issue list --state open --search "\"$title\" in:title" --json number --jq '.[0].number' | grep -q .; then
+            echo "An open issue already tracks this."
+            exit 0
+          fi
+          {
+            cat "$RUNNER_TEMP/he-support-report.md"
+            echo
+            echo "Next steps:"
+            echo "- Bump \`libraw-wasm\` (or rebuild it against LibRaw master), run \`npm run vendor\`."
+            echo "- Remove/relax the \`HE_COMPRESSION\` fail-fast in \`src/renderer/workers/raw-worker.js\`."
+            echo "- Update \`README.md\`, the editor badge/messages, and the HE e2e test."
+          } > "$RUNNER_TEMP/he-support-issue.md"
+          gh issue create --title "$title" --body-file "$RUNNER_TEMP/he-support-issue.md"

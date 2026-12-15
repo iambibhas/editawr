@@ -2,7 +2,7 @@
 import { GLPipeline } from './gl.js';
 import { RawDecoder } from './raw.js';
 import { DEFAULT_EDITS, SLIDER_DEFS, PRESETS, normalizeEdits, clampEdit, editedKeys } from './edits.js';
-import { state, getPhoto, patchPhotoLocal, visiblePhotos, notify } from './state.js';
+import { state, getPhoto, patchPhotoLocal, visiblePhotos, notify, groupForRel } from './state.js';
 import { toast, openModal, confirmDialog } from './ui.js';
 import {
   formatAperture, formatDate, formatShutter, formatFocal, formatBytes, metaLine, debounce, throttle, basename, extOf,
@@ -21,6 +21,10 @@ const ASPECTS = [
 ];
 
 const MIME = { jpeg: 'image/jpeg', png: 'image/png', webp: 'image/webp' };
+
+const FILM_W = 78;
+const FILM_GAP = 6;
+const FILM_ITEM = FILM_W + FILM_GAP;
 
 export class Editor {
   constructor() {
@@ -41,6 +45,8 @@ export class Editor {
       exportBtn: document.getElementById('ed-export'),
       back: document.getElementById('btn-back'),
       filmstrip: document.getElementById('filmstrip'),
+      filmstripWrap: document.getElementById('filmstrip-wrap'),
+      formatToggle: document.getElementById('format-toggle'),
       histogram: document.getElementById('histogram'),
       histReadout: document.getElementById('hist-readout'),
       cropOverlay: document.getElementById('crop-overlay'),
@@ -71,6 +77,12 @@ export class Editor {
     this.wantFast = false;
     this.openSeq = 0;
     this.loading = false;
+    this._filmList = [];
+    this._filmRange = null;
+    this._filmRaf = null;
+    this._filmPending = new Set();
+    this._filmRequested = new Set();
+    this._filmScrollKey = null;
 
     this.pipeline = null;
     this.pipelineError = null;
@@ -101,6 +113,11 @@ export class Editor {
       this.requestRender();
       this._positionCropOverlay();
     }).observe(this.el.wrap);
+    if (this.el.filmstripWrap) {
+      new ResizeObserver(() => {
+        if (this.rel) this._scheduleFilmRender();
+      }).observe(this.el.filmstripWrap);
+    }
   }
 
   /* ------------------------------ setup ------------------------------- */
@@ -118,13 +135,6 @@ export class Editor {
       if (!holder) continue;
       for (const def of defs) holder.appendChild(this._makeSlider(def));
     }
-    if (groups.detail) {
-      const hint = document.createElement('div');
-      hint.className = 'crop-hint';
-      hint.textContent = 'Denoise: GPU edge-aware non-local means. Sharpening: unsharp mask with radius, detail and masking.';
-      groups.detail.appendChild(hint);
-    }
-
     this._buildCropGroup();
     this._buildPresets();
   }
@@ -337,6 +347,15 @@ export class Editor {
     document.getElementById('zoom-fit').addEventListener('click', () => this.zoomToFit());
     document.getElementById('zoom-100').addEventListener('click', () => this.zoomToActual());
 
+    if (this.el.formatToggle) {
+      for (const btn of this.el.formatToggle.querySelectorAll('button')) {
+        btn.addEventListener('click', () => this.switchFormat(btn.dataset.format));
+      }
+    }
+    if (this.el.filmstripWrap) {
+      this.el.filmstripWrap.addEventListener('scroll', () => this._onFilmScroll(), { passive: true });
+    }
+
     // Pan + wheel zoom.
     const canvas = this.el.canvas;
     canvas.addEventListener('pointerdown', (e) => {
@@ -420,6 +439,7 @@ export class Editor {
     this.el.before.textContent = 'Before';
     this._resetHistory();
     this._syncHeader();
+    this._syncFormatToggle();
     this._syncSliders();
     this._syncCropButtons();
     this.renderFilmstrip();
@@ -455,7 +475,7 @@ export class Editor {
       this.el.rating.dataset.value = String(entry.rating || 0);
       this._syncRating(entry.rating || 0);
       this._syncFlag(entry.flag);
-      this.el.filmstrip.querySelector(`[data-rel="${cssEscape(rel)}"]`)?.scrollIntoView({ block: 'nearest', inline: 'center' });
+      this._syncFormatToggle();
 
       this._applyCanvasSize();
       this.requestRender();
@@ -477,7 +497,37 @@ export class Editor {
     this._closeBitmap();
     this.previewPixels = null;
     this.pipeline?.clearSource();
+    this._filmList = [];
+    this._filmRange = null;
+    this._filmScrollKey = null;
     notify('editor-closed');
+  }
+
+  /** Switch between the RAW and JPEG companion of the same shot. */
+  switchFormat(kind) {
+    if (!this.rel) return;
+    const group = groupForRel(this.rel);
+    if (!group) return;
+    const target = kind === 'raw' ? group.rawRel : group.jpegRel;
+    if (!target || target === this.rel) return;
+    this.open(target);
+  }
+
+  _syncFormatToggle() {
+    const toggle = this.el.formatToggle;
+    if (!toggle) return;
+    const group = groupForRel(this.rel);
+    const available = !!(group && group.paired && group.rawRel && group.jpegRel);
+    toggle.hidden = !available;
+    if (!available) return;
+    const active = this.rel === group.rawRel ? 'raw' : 'jpeg';
+    for (const btn of toggle.querySelectorAll('button')) {
+      const on = btn.dataset.format === active;
+      btn.classList.toggle('active', on);
+      btn.setAttribute('aria-pressed', on ? 'true' : 'false');
+      if (btn.dataset.format === 'raw') btn.title = `Edit RAW (${group.rawName})`;
+      else btn.title = `Edit JPEG (${group.jpegName})`;
+    }
   }
 
   get isOpen() {
@@ -767,6 +817,7 @@ export class Editor {
     this.el.meta.textContent = metaLine(e);
     this._syncRating(e.rating || 0);
     this._syncFlag(e.flag);
+    this._syncFormatToggle();
   }
 
   _syncRating(value) {
@@ -1032,32 +1083,133 @@ export class Editor {
 
   /* ------------------------------ filmstrip ---------------------------- */
 
+  _filmIndexFor(list, rel) {
+    return list.findIndex((p) => p.rel === rel || p.rawRel === rel || p.jpegRel === rel);
+  }
+
+  _filmRangeFor() {
+    const wrap = this.el.filmstripWrap;
+    if (!wrap) return { start: 0, end: 0 };
+    const scrollLeft = wrap.scrollLeft || 0;
+    const width = wrap.clientWidth || 900;
+    const start = Math.max(0, Math.floor(scrollLeft / FILM_ITEM) - 6);
+    const end = Math.min(this._filmList.length, Math.ceil((scrollLeft + width) / FILM_ITEM) + 6);
+    return { start, end };
+  }
+
+  _scrollFilmToIndex(idx) {
+    const wrap = this.el.filmstripWrap;
+    if (!wrap || idx < 0) return;
+    const width = wrap.clientWidth || 900;
+    const total = Math.max(0, this._filmList.length * FILM_ITEM - FILM_GAP);
+    const target = idx * FILM_ITEM - (width - FILM_W) / 2;
+    wrap.scrollLeft = Math.max(0, Math.min(target, Math.max(0, total - width)));
+  }
+
+  _onFilmScroll() {
+    if (!this.rel) return;
+    if (this._filmRaf) return;
+    this._filmRaf = requestAnimationFrame(() => {
+      this._filmRaf = null;
+      const range = this._filmRangeFor();
+      if (!this._filmRange || range.start !== this._filmRange.start || range.end !== this._filmRange.end) {
+        this.renderFilmstrip();
+      } else {
+        this._ensureFilmThumbs();
+      }
+    });
+  }
+
+  _scheduleFilmRender() {
+    if (this._filmRaf) return;
+    this._filmRaf = requestAnimationFrame(() => {
+      this._filmRaf = null;
+      this.renderFilmstrip();
+    });
+  }
+
+  _ensureFilmThumbs() {
+    const wrap = this.el.filmstripWrap;
+    if (!wrap || !this._filmList.length) return;
+    const scrollLeft = wrap.scrollLeft || 0;
+    const width = wrap.clientWidth || 900;
+    const start = Math.max(0, Math.floor(scrollLeft / FILM_ITEM) - 1);
+    const end = Math.min(this._filmList.length, Math.ceil((scrollLeft + width) / FILM_ITEM) + 1);
+    for (let i = start; i < end; i++) {
+      const p = this._filmList[i];
+      if (!p || p.thumbUrl || p.thumbFailed) continue;
+      const groupRel = p.rel;
+      if (this._filmPending.has(groupRel) || this._filmRequested.has(groupRel)) continue;
+      const sourceRel = p.thumbRel || p.rel;
+      this._filmPending.add(groupRel);
+      this._filmRequested.add(groupRel);
+      window.api.thumbs
+        .ensure(sourceRel, 384)
+        .then((res) => {
+          if (!res?.url) return;
+          const photo = getPhoto(sourceRel);
+          patchPhotoLocal(sourceRel, {
+            thumbUrl: res.url,
+            width: res.width || photo?.width || null,
+            height: res.height || photo?.height || null,
+          });
+        })
+        .catch((err) => {
+          console.warn('[editor] filmstrip thumbnail failed', sourceRel, err.message);
+          if (sourceRel !== p.rel) this._filmRequested.delete(groupRel);
+          patchPhotoLocal(sourceRel, { thumbFailed: true });
+        })
+        .finally(() => {
+          this._filmPending.delete(groupRel);
+          this._scheduleFilmRender();
+        });
+    }
+  }
+
   renderFilmstrip() {
     const strip = this.el.filmstrip;
+    const wrap = this.el.filmstripWrap;
     const list = visiblePhotos();
-    const idx = list.findIndex((p) => p.rel === this.rel);
+    this._filmList = list;
     if (!list.length) {
       strip.replaceChildren();
+      strip.style.width = '0px';
+      this._filmRange = { start: 0, end: 0 };
       return;
     }
-    const start = Math.max(0, idx < 0 ? 0 : idx - 30);
-    const end = Math.min(list.length, (idx < 0 ? 0 : idx) + 90);
+
+    const idx = this._filmIndexFor(list, this.rel);
+    const activeGroupRel = idx >= 0 ? list[idx].rel : null;
+    if (wrap) {
+      const total = Math.max(0, list.length * FILM_ITEM - FILM_GAP);
+      const width = Math.max(total, Math.max(0, wrap.clientWidth - 20));
+      strip.style.width = `${width}px`;
+      if (activeGroupRel && this._filmScrollKey !== activeGroupRel) {
+        this._filmScrollKey = activeGroupRel;
+        this._scrollFilmToIndex(idx);
+      }
+    }
+
+    const { start, end } = this._filmRangeFor();
+    this._filmRange = { start, end };
     const frag = document.createDocumentFragment();
     for (let i = start; i < end; i++) {
       const p = list[i];
       const item = document.createElement('div');
       item.className = 'film-item';
       item.dataset.rel = p.rel;
-      item.title = p.name;
-      if (p.rel === this.rel) item.classList.add('active');
+      item.style.transform = `translateX(${i * FILM_ITEM}px)`;
+      item.title = p.paired ? `${p.jpegName} + ${p.rawName}` : p.name;
+      if (idx >= 0 && i === idx) item.classList.add('active');
       if (p.thumbUrl) {
         const img = document.createElement('img');
         img.src = p.thumbUrl;
-        img.loading = 'lazy';
+        img.decoding = 'async';
         img.draggable = false;
+        img.addEventListener('load', () => img.classList.add('loaded'), { once: true });
         item.appendChild(img);
       } else {
-        item.innerHTML = '<div class="ph" style="display:grid;place-items:center;height:100%;color:#39404a">◻</div>';
+        item.innerHTML = '<div class="ph">◻</div>';
       }
       if (p.editSummary > 0) {
         const b = document.createElement('span');
@@ -1065,12 +1217,14 @@ export class Editor {
         b.textContent = 'Edited';
         item.appendChild(b);
       }
-      item.addEventListener('click', () => this.open(p.rel));
+      item.addEventListener('click', () => {
+        if (p.rel === this.rel || p.rawRel === this.rel || p.jpegRel === this.rel) return;
+        this.open(p.rel);
+      });
       frag.appendChild(item);
     }
     strip.replaceChildren(frag);
-    const active = strip.querySelector('.film-item.active');
-    if (active) active.scrollIntoView({ block: 'nearest', inline: 'center' });
+    this._ensureFilmThumbs();
   }
 
   /* ------------------------------ crop --------------------------------- */
@@ -1497,8 +1651,8 @@ export class Editor {
 
   async step(dir) {
     const list = visiblePhotos();
-    const idx = list.findIndex((p) => p.rel === this.rel);
-    const next = list[idx + dir];
+    const idx = this._filmIndexFor(list, this.rel);
+    const next = idx >= 0 ? list[idx + dir] : null;
     if (next) await this.open(next.rel);
   }
 }

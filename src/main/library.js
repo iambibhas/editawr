@@ -337,12 +337,14 @@ class Library extends EventEmitter {
     if (!entry) return null;
     const allowed = {};
     for (const key of [
-      'rating', 'flag', 'colorLabel', 'edits', 'rawMode', 'rawNote', 'width', 'height', 'crop',
+      'rating', 'flag', 'blurRejected', 'colorLabel', 'edits', 'rawMode', 'rawNote', 'width', 'height', 'crop',
       'thumbKey', 'thumbFailed', 'metaLoaded', 'capturedAt', 'capturedOffset', 'capturedEpoch',
       'dateSource', 'orientation', 'camera', 'lens', 'iso', 'aperture', 'shutter', 'focalLength',
     ]) {
       if (patch[key] !== undefined) allowed[key] = patch[key];
     }
+    // Any manual flag change (pick/reject/clear) is not a blur-detector result.
+    if (allowed.flag !== undefined && allowed.blurRejected === undefined) allowed.blurRejected = false;
     const next = this.catalog.patch(rel, { ...allowed, editedAt: Date.now() });
     if (persist) await this.catalog.save();
     if (next && this._isVisible(rel)) this.emit('photo', { ...next, path: safeJoin(this.root, rel) });

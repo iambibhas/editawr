@@ -1,6 +1,6 @@
 # EditAWr
 
-A RAW-first photo organizer and editor for the desktop, built with Electron. It detects SD cards, copies photos into a library using a path template, reads Nikon NEF (and other RAW formats) through LibRaw compiled to WebAssembly, and edits on the GPU with a Lightroom-style non-destructive pipeline — including a multi-scale denoiser and a masked unsharp sharpener.
+A RAW-first photo organizer and editor for the desktop, built with Electron. It detects SD cards, copies photos into a library using a path template, reads Nikon NEF (and other RAW formats) through LibRaw compiled to WebAssembly, and edits on the GPU with a Lightroom-style non-destructive pipeline — including a masked unsharp sharpener.
 
 ![Library](docs/library.png)
 
@@ -21,10 +21,12 @@ A RAW-first photo organizer and editor for the desktop, built with Electron. It 
 - **Library organizer**
   - Catalogues an existing folder in place (nothing is moved), with a JSON catalog in the app data folder.
   - **Folder browser**: a real folder tree with direct + subfolder counts, breadcrumbs, an up button (`Alt+↑`), and an “Include subfolders” scope. Clicking a folder shows only its photos; “All photos” keeps a flat view. Search and filters apply to the selected folder, and the last folder is remembered per library.
-  - **Live thumbnail feedback**: while a folder's previews are generated you see a `Generating thumbnails… x/y` status pill and a spinner/shimmer on each pending tile; the queue is limited to the visible window so fast scrolling never floods a slow disk with hundreds of preview jobs.
+  - **RAW+JPEG pairs**: a JPEG and RAW with the same folder and basename are shown as one tile with a `JPG+RAW` badge; double-clicking opens the RAW in the editor, where a `JPG / RAW` toggle switches between the two files when both exist.
+  - **Live thumbnail feedback**: while a folder's previews are generated you see a `Generating thumbnails… x/y` status pill and a spinner/shimmer on each pending tile; the queue is limited to the visible window so fast scrolling never floods a slow disk with hundreds of preview jobs. The editor filmstrip also virtualizes and generates missing thumbnails as you scroll.
   - EXIF capture time (with timezone offset), camera, lens, ISO, aperture, shutter, focal length, dimensions.
   - Fast thumbnails: RAW thumbnails come from the **embedded full-size JPEG preview**, not a demosaic — ~30 ms per NEF.
   - Star ratings, pick/reject flags, search, filters, sorting, virtualized grid (only visible tiles exist in the DOM), filmstrip, right-click actions.
+  - **Blurry-photo detection**: **Find blurry** in the folder bar analyzes the current folder view (respecting “Include subfolders”, independent of sidebar filters) using cached 384 px thumbnails, scores sharpness with Laplacian variance, and marks blurry photos as rejects. Choose Lenient / Balanced / Strict sensitivity; photos already flagged as picks are skipped by default. Re-running on the same view replaces previous blur-based rejections while preserving manual rejects/picks.
   - Scan controls for large/slow libraries: **Stop** a running scan, **Speed up** (stop → enable fast metadata → rescan), index subfolders or top level only, skip specific folder names/relative paths, thumbnails on demand, and EXIF-less fast scans.
   - Hidden (skipped) photos stay in the catalog with their ratings and edits and come back when the rules change.
   - RAW thumbnails read only the TIFF header plus the embedded JPEG (a few MB of a 20 MB NEF) instead of the whole file.
@@ -34,7 +36,7 @@ A RAW-first photo organizer and editor for the desktop, built with Electron. It 
   - **16-bit linear RAW pipeline** — LibRaw output is uploaded as a `RGB16UI` texture; white balance and exposure happen in linear light before tone mapping. JPEG/TIFF/PNG use the same pipeline in 8-bit.
   - Light: exposure, contrast, highlights, shadows, whites, blacks. Highlights and shadows are perceptual adjustments in display space, so they also work on JPEG and embedded HE/HE\* previews.
   - Colour: temperature (Kelvin-based), tint, vibrance, saturation, dehaze.
-  - Detail: **denoise** (multi-scale wavelet shrinker: amount + detail + colour noise), **sharpening** (amount, radius, detail, masking, halo clamp), clarity, texture.
+  - Detail: **sharpening** (amount, radius, detail, masking, halo clamp), clarity, texture.
   - Effects: vignette, film grain.
   - Crop with aspect presets and drag handles, 90° rotation, before/after, histogram (R/G/B/luma + clipped %).
   - Zoom/pan with fit ↔ 100%, and automatic full-resolution RAW re-decode when you zoom in.
@@ -212,7 +214,9 @@ Measured on a 6,000-file library (SSD): a full EXIF scan indexes ~700–900 file
 
 RAW decoding uses [LibRaw](https://www.libraw.org/) compiled to WebAssembly (`libraw-wasm`), running in a dedicated worker. Supported: NEF/NRW, CR2/CR3, ARW/SR2, DNG, RAF, ORF, RW2, PEF, SRW, X3F and the rest of LibRaw's list.
 
-**Nikon HE / HE\* compression** (`NEFCompression >= 12`) cannot be demosaiced by current LibRaw builds, and current LibRaw releases also do not list every new body (e.g. Z50II). EditAWr detects this from the Nikon makernote and automatically edits the camera's **embedded full-size JPEG preview** instead. You will see an orange `HE/HE* preview` badge in the editor. The embedded preview is typically full resolution (5568×3712 on a Z50II), so imports, cropping, denoise, sharpening and export still work at full size — you just lose RAW highlight headroom and camera-WB flexibility for those files.
+**Nikon HE / HE\* compression** (`NEFCompression >= 12`) cannot be demosaiced by current LibRaw builds, and current LibRaw releases also do not list every new body (e.g. Z50II). EditAWr detects this from the Nikon makernote and automatically edits the camera's **embedded full-size JPEG preview** instead. You will see an orange `HE/HE* preview` badge in the editor. The embedded preview is typically full resolution (5568×3712 on a Z50II), so imports, cropping, sharpening and export still work at full size — you just lose RAW highlight headroom and camera-WB flexibility for those files.
+
+HE/HE* decoder support is tracked with `npm run check:he-support` (also run daily by `.github/workflows/he-support-check.yml`): it checks the bundled build, npm `libraw-wasm`, the latest LibRaw release, and LibRaw master, and opens an issue when a shipped build supports HE/HE*.
 
 To upgrade RAW support, replace `node_modules/libraw-wasm` with a newer build (or rebuild it from LibRaw master), then `npm run vendor`. After upgrading, enable **Settings → RAW preview decoding → “Try LibRaw anyway for HE/HE* files”** so the new decoder is actually attempted for these files. The editor's validation rejects implausible demosaics and falls back to the preview rather than showing corrupted pixels.
 
@@ -230,15 +234,13 @@ JPEG/PNG/TIFF preview (sRGB) ─┴─► pass 1 (linear + display)
                                   → contrast S-curve → vibrance/saturation → dehaze
                                 ─► RGBA8 intermediate (dithered)
                                 ─► pass 2 (neighbourhood, output space)
-                                  denoise (wavelet + chroma) → clarity/texture
+                                  clarity/texture
                                   → sharpening (masked unsharp, halo clamp)
                                   → vignette → grain → dither
                                 ─► canvas (preview or export size)
 ```
 
 - The preview renders at display resolution (capped at ~2.6 MP of render pixels) so dragging sliders stays interactive; export renders at full resolution.
-- Denoise is a **GPU multi-scale à-trous wavelet shrinker**, not a neural network. It applies a garrote threshold to the two finest detail bands, leaves the coarser bands intact (shrinking them produces broad halos around hard edges), and removes colour noise with a luma-guided chroma blur. The *Detail* slider scales the thresholds; it is fully offline and needs no model download.
-  The denoiser is deliberately isolated in `FRAG2` (`denoiseColor`) in `src/renderer/js/gl.js`, so an ONNX/WebGPU model can be added as an extra pass without touching the rest of the pipeline.
 - Sharpening uses two gaussian scales for radius/detail, an edge mask driven by *Masking*, and clamps the result to the local tonal range to suppress halos.
 - Radius values are in output pixels, so what you see at fit/100% is what you get on export (subject to resolution differences).
 
@@ -350,7 +352,7 @@ GitHub Actions packages Windows x64 and Linux x64 on `v*` tags or a manual workf
 - Nikon HE/HE\* and brand-new bodies unsupported by LibRaw fall back to the embedded JPEG preview (clearly indicated).
 - No XMP sidecars (edits live in the catalog). Importing the same files on another machine will not carry edits.
 - No batch export/rename, no collections/keywords, no tethered capture.
-- Denoise is a classical GPU wavelet shrinker; a neural denoiser hook (ONNX Runtime Web / WebGPU) is the main planned upgrade.
+- No denoise right now: the earlier classical and AI (NAFNet) implementations were removed while waiting for LibRaw HE/HE\* support, since Nikon Z50II NEFs currently edit the embedded JPEG preview. See `docs/ai-denoise.md` for the deferred plan (raw-domain denoising once HE/HE\* can be demosaiced).
 - HEIC support depends on the platform codec; iPhone HEVC HEICs usually cannot be decoded.
 - No destructive edits, no file deletion, no cloud sync — by design.
 

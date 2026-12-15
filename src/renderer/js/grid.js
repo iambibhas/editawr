@@ -1,5 +1,5 @@
 /** Virtualised photo grid: only the visible rows exist in the DOM. */
-import { state, getPhoto, patchPhotoLocal } from './state.js';
+import { state, getPhoto, patchPhotoLocal, groupForRel } from './state.js';
 import { formatDate, extOf, stars } from './format.js';
 import { toast } from './ui.js';
 
@@ -145,13 +145,14 @@ export class PhotoGrid {
       const row = Math.floor(i / this.cols);
       const col = i % this.cols;
       const el = document.createElement('div');
-      el.className = 'tile';
+      el.className = `tile${photo.paired ? ' paired' : ''}${photo.hasRaw ? ' has-raw' : ''}`;
       el.dataset.rel = photo.rel;
       el.style.transform = `translate(${col * (this.tileWActual + GAP)}px, ${row * this.rowH}px)`;
       el.style.width = `${this.tileWActual}px`;
       el.setAttribute('role', 'option');
       el.title = [
-        photo.name,
+        photo.paired ? `${photo.jpegName} + ${photo.rawName}` : photo.name,
+        photo.paired ? 'JPEG + RAW (double-click edits the RAW)' : photo.hasRaw ? 'RAW' : '',
         formatDate(photo.capturedAt),
         photo.camera,
         photo.lens,
@@ -185,10 +186,16 @@ export class PhotoGrid {
         b.textContent = 'Edited';
         thumb.appendChild(b);
       }
-      if (photo.isRaw) {
+      if (photo.paired) {
+        const b = document.createElement('span');
+        b.className = 'raw-badge paired';
+        b.textContent = 'JPG+RAW';
+        b.title = `Includes RAW: ${photo.rawName}`;
+        thumb.appendChild(b);
+      } else if (photo.hasRaw || photo.isRaw) {
         const b = document.createElement('span');
         b.className = 'raw-badge';
-        b.textContent = extOf(photo.name) || 'RAW';
+        b.textContent = extOf(photo.rawName || photo.name) || 'RAW';
         thumb.appendChild(b);
       }
       if (photo.missing) {
@@ -258,13 +265,14 @@ export class PhotoGrid {
   _pumpThumbs() {
     while (this.thumbActive < this.thumbMax && this.thumbQueue.length) {
       const rel = this.thumbQueue.shift();
+      const sourceRel = groupForRel(rel)?.thumbRel || rel;
       this.thumbActive++;
       window.api.thumbs
-        .ensure(rel, 384)
+        .ensure(sourceRel, 384)
         .then((res) => {
           if (res?.url) {
-            const photo = getPhoto(rel);
-            patchPhotoLocal(rel, {
+            const photo = getPhoto(sourceRel);
+            patchPhotoLocal(sourceRel, {
               thumbUrl: res.url,
               width: res.width || photo?.width || null,
               height: res.height || photo?.height || null,
@@ -272,9 +280,10 @@ export class PhotoGrid {
           }
         })
         .catch((err) => {
-          console.warn('[grid] thumbnail failed', rel, err.message);
+          console.warn('[grid] thumbnail failed', sourceRel, err.message);
           this.thumbStats.errors++;
-          patchPhotoLocal(rel, { thumbFailed: true });
+          if (sourceRel !== rel) this.thumbRequested.delete(rel);
+          patchPhotoLocal(sourceRel, { thumbFailed: true });
         })
         .finally(() => {
           this.thumbActive--;
@@ -319,12 +328,13 @@ export class PhotoGrid {
     const rel = tile.dataset.rel;
     if (this.retrying.has(rel)) return;
     this.retrying.add(rel);
-    const photo = getPhoto(rel);
+    const sourceRel = groupForRel(rel)?.thumbRel || rel;
+    const photo = getPhoto(sourceRel) || getPhoto(rel);
     if (!photo) return;
     window.api.thumbs
-      .ensure(rel, 384)
+      .ensure(sourceRel, 384)
       .then((res) => {
-        if (res?.url) patchPhotoLocal(rel, { thumbUrl: res.url, width: res.width || photo.width, height: res.height || photo.height });
+        if (res?.url) patchPhotoLocal(sourceRel, { thumbUrl: res.url, width: res.width || photo.width, height: res.height || photo.height });
         img.src = res.url;
       })
       .catch((err) => {
