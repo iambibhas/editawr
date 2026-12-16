@@ -2,10 +2,11 @@
 import {
   state, subscribe, setPhotos, upsertPhoto, setMode, setActive, toggleSelect, selectRange,
   visiblePhotos, allPhotoGroups, inFolderScope, notify, patchPhotoLocal, getPhoto, setFilter, setSort, setScan,
-  setFolderRecursive,
+  setFolderRecursive, groupForRel,
 } from './state.js';
 import { PhotoGrid } from './grid.js';
 import { Editor } from './editor.js';
+import { Viewer } from './viewer.js';
 import { ImportView } from './import.js';
 import { toast, openModal, confirmDialog, showContextMenu } from './ui.js';
 import {
@@ -22,14 +23,20 @@ class App {
     this.grid = new PhotoGrid({
       container: $('grid'),
       scrollEl: $('grid-scroll'),
-      onOpen: (rel) => this.openEditor(rel),
+      onOpen: (rel) => this.openViewer(rel),
       onSelection: (rel, modifiers) => this.selectPhoto(rel, modifiers),
       onContext: (rel, x, y) => this.showPhotoMenu(rel, x, y),
       onThumbProgress: (stats) => this.onThumbProgress(stats),
     });
     this.editor = new Editor();
+    this.viewer = new Viewer();
     this.importer = new ImportView();
     this.editor.onEditCommitted = () => {};
+    this.editor.onBack = () => this.backFromEditor();
+    this.viewer.onEdit = (rel) => this.openEditor(rel);
+    this.viewer.onDelete = () => this.deleteViewerPhoto();
+    this.viewer.onClose = () => setMode('library');
+    this._editorReturnToViewer = null;
     this.pendingGridRefresh = null;
     this.expandedFolders = new Set(['']);
     this._folderTreeTimer = null;
@@ -148,10 +155,12 @@ class App {
           this.importer.close();
           e.preventDefault();
         } else if (this.editor.isOpen) {
-          this.editor.close();
-          setMode('library');
+          this.backFromEditor();
           e.preventDefault();
-        } else if (document.activeElement?.closest('#editor-view, #import-view')) {
+        } else if (this.viewer.isOpen) {
+          this.viewer.close(true);
+          e.preventDefault();
+        } else if (document.activeElement?.closest('#editor-view, #viewer-view, #import-view')) {
           document.activeElement.blur();
         }
       }
@@ -178,6 +187,10 @@ class App {
           this.editor._syncHeader?.();
         }
         this.editor._syncFormatToggle?.();
+      }
+      if (this.viewer.isOpen) {
+        if (photo.rel === this.viewer.groupRel || photo.rel === this.viewer.rel) this.viewer._syncHeader?.();
+        this.viewer.renderFilmstrip?.();
       }
     });
 
@@ -257,6 +270,7 @@ class App {
       this.refreshGrid();
       this.updateTopbar();
       if (this.editor.isOpen) this.editor.renderFilmstrip();
+      if (this.viewer.isOpen) this.viewer.renderFilmstrip();
     }
     if (reason === 'photos' || reason === 'photo' || reason === 'filter' || reason === 'sort') {
       this.scheduleGridRefresh();
@@ -264,6 +278,10 @@ class App {
       if (this.editor.isOpen) {
         this.editor._syncFormatToggle?.();
         this.editor.renderFilmstrip();
+      }
+      if (this.viewer.isOpen) {
+        this.viewer._syncHeader?.();
+        this.viewer.renderFilmstrip();
       }
     }
     if (reason === 'selection') {
@@ -886,10 +904,82 @@ class App {
     this.grid.updateSelection();
   }
 
-  openEditor(rel) {
+  openViewer(rel) {
     setActive(rel);
+    if (this.editor.isOpen) this.editor.close();
+    this._editorReturnToViewer = null;
+    setMode('viewer');
+    this.viewer.open(rel);
+  }
+
+  editRelFor(rel) {
+    const group = groupForRel(rel);
+    return group?.rawRel || group?.jpegRel || rel;
+  }
+
+  openEditor(rel) {
+    const target = this.editRelFor(rel);
+    const returnToViewer = this.viewer.isOpen ? this.viewer.groupRel : null;
+    setActive(target);
+    if (this.viewer.isOpen) this.viewer.close(false);
+    this._editorReturnToViewer = returnToViewer;
+    this.editor.el.back.textContent = returnToViewer ? '← View' : '← Library';
     setMode('editor');
-    this.editor.open(rel);
+    this.editor.open(target);
+  }
+
+  async deleteViewerPhoto() {
+    if (!this.viewer.isOpen) return;
+    const group = groupForRel(this.viewer.groupRel) || getPhoto(this.viewer.groupRel) || getPhoto(this.viewer.rel);
+    const rels = [...new Set([group?.rawRel, group?.jpegRel, this.viewer.groupRel, this.viewer.rel].filter(Boolean))];
+    if (!rels.length) return;
+    const list = visiblePhotos();
+    const idx = this.viewer._filmIndexFor(list, this.viewer.groupRel || this.viewer.rel);
+    const nextRel = idx >= 0 ? (list[idx + 1]?.rel || list[idx - 1]?.rel || null) : null;
+    const ok = await confirmDialog({
+      title: rels.length > 1 ? `Delete ${rels.length} files?` : 'Delete photo?',
+      message: `This moves the following to Trash:\n\n${rels.join('\n')}`,
+      confirmText: 'Delete',
+      danger: true,
+    });
+    if (!ok) return;
+    try {
+      const res = await window.api.library.delete(rels);
+      if (res?.photos) {
+        state.libraryStats = { ...(state.libraryStats || {}), ...(res.stats || {}) };
+        setPhotos(res.photos, 'delete');
+        this.renderLibraryInfo();
+        this.updateTopbar();
+        this.refreshGrid();
+        this.scheduleFolderTreeRefresh();
+      }
+      if (res?.failed?.length) {
+        toast('Some files could not be deleted', `${res.failed[0].rel}: ${res.failed[0].error}`, 'error', 7000);
+      } else {
+        toast(rels.length > 1 ? 'Moved to Trash' : 'Photo deleted', rels.join(', '), 'success', 2600);
+      }
+      const stillThere = nextRel && (res?.photos || state.photos).some((p) => p.rel === nextRel);
+      if (stillThere) {
+        setActive(nextRel);
+        this.viewer.open(nextRel);
+      } else {
+        this.viewer.close(true);
+      }
+    } catch (err) {
+      toast('Could not delete photo', err.message, 'error', 7000);
+    }
+  }
+
+  backFromEditor() {
+    const viewerRel = this._editorReturnToViewer;
+    this._editorReturnToViewer = null;
+    this.editor.close();
+    if (viewerRel) {
+      setMode('viewer');
+      this.viewer.open(viewerRel);
+    } else {
+      setMode('library');
+    }
   }
 
   /* ------------------------------ actions ------------------------------- */
@@ -923,6 +1013,8 @@ class App {
     setPhotos(res.photos || [], 'library');
     setMode('library');
     this.editor.close();
+    this.viewer.close(false);
+    this._editorReturnToViewer = null;
     this.renderLibraryInfo();
     this.updateTopbar();
     this.refreshGrid();
@@ -1071,9 +1163,10 @@ class App {
   }
 
   async rateActive(n) {
-    const rel = this.editor.isOpen ? this.editor.rel : state.activeRel;
-    if (!rel) return;
     if (this.editor.isOpen) return this.editor.setRating(n);
+    if (this.viewer.isOpen) return this.viewer.setRating(n);
+    const rel = state.activeRel;
+    if (!rel) return;
     return this.setPhotoRating(rel, n);
   }
 
@@ -1088,9 +1181,10 @@ class App {
   }
 
   async flagActive(kind) {
-    const rel = this.editor.isOpen ? this.editor.rel : state.activeRel;
-    if (!rel) return;
     if (this.editor.isOpen) return this.editor.setFlag(kind);
+    if (this.viewer.isOpen) return this.viewer.setFlag(kind);
+    const rel = state.activeRel;
+    if (!rel) return;
     return this.setPhotoFlag(rel, kind);
   }
 
@@ -1112,7 +1206,8 @@ class App {
     const rating = photo.rating || 0;
     showContextMenu(
       [
-        { label: 'Open in editor', hint: 'Enter', action: () => this.openEditor(rel) },
+        { label: 'View photo', hint: 'Enter', action: () => this.openViewer(rel) },
+        { label: 'Edit photo', action: () => this.openEditor(rel) },
         { label: 'Reveal in file manager', action: () => window.api.library.reveal(rel) },
         'sep',
         { label: '★ 1 star', action: () => this.setPhotoRating(rel, 1) },
@@ -1131,9 +1226,14 @@ class App {
   }
 
   async openEditorForExport(rel) {
-    setActive(rel);
+    const target = this.editRelFor(rel);
+    const returnToViewer = this.viewer.isOpen ? this.viewer.groupRel : null;
+    if (this.viewer.isOpen) this.viewer.close(false);
+    this._editorReturnToViewer = returnToViewer;
+    setActive(target);
+    this.editor.el.back.textContent = returnToViewer ? '← View' : '← Library';
     setMode('editor');
-    await this.editor.open(rel);
+    await this.editor.open(target);
     this.editor.openExport();
   }
 
@@ -1315,7 +1415,7 @@ class App {
         <kbd>Ctrl Shift I</kbd><span>Import from card</span>
         <kbd>Ctrl E</kbd><span>Export current photo</span>
         <kbd>F5</kbd><span>Rescan library</span>
-        <kbd>Enter</kbd><span>Open photo in editor</span>
+        <kbd>Enter</kbd><span>Open photo in viewer (in viewer: edit)</span>
         <kbd>← ↑ → ↓</kbd><span>Move selection / previous & next photo</span>
         <kbd>0 – 5</kbd><span>Set star rating</span>
         <kbd>P / X / U</kbd><span>Pick / reject / clear flag</span>
@@ -1379,21 +1479,25 @@ class App {
         return;
       case 'view-grid':
       case 'view-loupe':
-        if (this.editor.isOpen) {
-          this.editor.close();
+        if (this.editor.isOpen || this.viewer.isOpen) {
+          if (this.editor.isOpen) this.editor.close();
+          if (this.viewer.isOpen) this.viewer.close(false);
+          this._editorReturnToViewer = null;
           setMode('library');
         } else if (action === 'view-loupe' && (state.activeRel || state.photos[0])) {
-          this.openEditor(state.activeRel || state.photos[0].rel);
+          this.openViewer(state.activeRel || state.photos[0].rel);
         }
         return;
       case 'toggle-before':
         if (this.editor.isOpen) this.editor.toggleBefore();
         return;
       case 'zoom-fit':
-        this.editor.zoomToFit();
+        if (this.editor.isOpen) this.editor.zoomToFit();
+        else if (this.viewer.isOpen) this.viewer.zoomToFit();
         return;
       case 'zoom-100':
-        this.editor.zoomToActual();
+        if (this.editor.isOpen) this.editor.zoomToActual();
+        else if (this.viewer.isOpen) this.viewer.zoomToActual();
         return;
       case 'help-formats':
         return this.showFormats();
@@ -1436,22 +1540,24 @@ class App {
       }
       if (mod && key === '0') {
         e.preventDefault();
-        this.editor.zoomToFit();
+        if (this.editor.isOpen) this.editor.zoomToFit();
+        else if (this.viewer.isOpen) this.viewer.zoomToFit();
         return;
       }
       if (mod && key === '1') {
         e.preventDefault();
-        this.editor.zoomToActual();
+        if (this.editor.isOpen) this.editor.zoomToActual();
+        else if (this.viewer.isOpen) this.viewer.zoomToActual();
         return;
       }
-      if (mod && key.toLowerCase() === 'a' && !this.editor.isOpen) {
+      if (mod && key.toLowerCase() === 'a' && !this.editor.isOpen && !this.viewer.isOpen) {
         e.preventDefault();
         for (const p of visiblePhotos()) state.selected.add(p.rel);
         notify('selection');
         return;
       }
 
-      if (!this.editor.isOpen && e.altKey && key === 'ArrowUp') {
+      if (!this.editor.isOpen && !this.viewer.isOpen && e.altKey && key === 'ArrowUp') {
         e.preventDefault();
         this.goUpFolder();
         return;
@@ -1472,7 +1578,20 @@ class App {
         if (key === '-') return void this.editor.zoomBy(1 / 1.4);
       }
 
-      if (!this.editor.isOpen && !mod) {
+      if (this.viewer.isOpen && !mod) {
+        if (key === 'ArrowLeft') return void this.viewer.step(-1);
+        if (key === 'ArrowRight') return void this.viewer.step(1);
+        if (key.toLowerCase() === 'f') return void this.viewer.zoomToFit();
+        if (key === '+' || key === '=') return void this.viewer.zoomBy(1.4);
+        if (key === '-') return void this.viewer.zoomBy(1 / 1.4);
+        if (key === 'Enter') {
+          e.preventDefault();
+          if (this.viewer.editRel) this.openEditor(this.viewer.editRel);
+          return;
+        }
+      }
+
+      if (!this.editor.isOpen && !this.viewer.isOpen && !mod) {
         if (key === 'ArrowLeft' || key === 'ArrowRight' || key === 'ArrowUp' || key === 'ArrowDown') {
           e.preventDefault();
           if (key === 'ArrowLeft' || key === 'ArrowRight') this.moveActive(key === 'ArrowLeft' ? -1 : 1);
@@ -1484,7 +1603,7 @@ class App {
         }
         if (key === 'Enter' && state.activeRel) {
           e.preventDefault();
-          this.openEditor(state.activeRel);
+          this.openViewer(state.activeRel);
           return;
         }
       }

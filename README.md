@@ -21,7 +21,7 @@ A RAW-first photo organizer and editor for the desktop, built with Electron. It 
 - **Library organizer**
   - Catalogues an existing folder in place (nothing is moved), with a JSON catalog in the app data folder.
   - **Folder browser**: a real folder tree with direct + subfolder counts, breadcrumbs, an up button (`Alt+↑`), and an “Include subfolders” scope. Clicking a folder shows only its photos; “All photos” keeps a flat view. Search and filters apply to the selected folder, and the last folder is remembered per library.
-  - **RAW+JPEG pairs**: a JPEG and RAW with the same folder and basename are shown as one tile with a `JPG+RAW` badge; double-clicking opens the RAW in the editor, where a `JPG / RAW` toggle switches between the two files when both exist.
+  - **RAW+JPEG pairs**: a JPEG and RAW with the same folder and basename are shown as one tile with a `JPG+RAW` badge; double-clicking opens the full-screen viewer (JPEG view) with an **Edit** button that opens the editor on the RAW when available. The editor keeps a `JPG / RAW` toggle for switching editing sources.
   - **Live thumbnail feedback**: while a folder's previews are generated you see a `Generating thumbnails… x/y` status pill and a spinner/shimmer on each pending tile; the queue is limited to the visible window so fast scrolling never floods a slow disk with hundreds of preview jobs. The editor filmstrip also virtualizes and generates missing thumbnails as you scroll.
   - EXIF capture time (with timezone offset), camera, lens, ISO, aperture, shutter, focal length, dimensions.
   - Fast thumbnails: RAW thumbnails come from the **embedded full-size JPEG preview**, not a demosaic — ~30 ms per NEF.
@@ -260,7 +260,7 @@ JPEG/PNG/TIFF preview (sRGB) ─┴─► pass 1 (linear + display)
 | `Ctrl/Cmd+Shift+I` | Import from card |
 | `Ctrl/Cmd+E` | Export current photo |
 | `F5` | Rescan library |
-| `Enter` | Open photo in editor |
+| `Enter` | Open photo in viewer (or edit from viewer) |
 | `← ↑ → ↓` | Move selection / previous & next photo |
 | `Alt+↑` | Go up one folder |
 | `0–5` | Star rating |
@@ -306,7 +306,8 @@ src/renderer/
   index.html, css/   UI
   js/app.js          shell, folder browser, shortcuts, settings, menus
   js/grid.js         virtualized photo grid (folder-scoped list)
-  js/editor.js       loupe UI, crop, histogram, export
+  js/viewer.js       full-screen JPEG viewer, zoom/pan, filmstrip
+  js/editor.js       editor UI, crop, histogram, export
   js/gl.js           WebGL2 two-pass image pipeline
   js/raw.js          LibRaw worker client
   workers/raw-worker.js  LibRaw wasm decode + validation

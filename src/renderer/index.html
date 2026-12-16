@@ -142,6 +142,59 @@
         </main>
       </div>
 
+      <section id="viewer-view" hidden>
+        <div id="viewer-top">
+          <button class="btn ghost" id="viewer-back">← Library</button>
+          <div class="editor-title">
+            <strong id="viewer-filename">—</strong>
+            <span id="viewer-meta" class="muted"></span>
+          </div>
+          <div class="editor-tools">
+            <div class="rating" id="viewer-rating" title="Rating (0–5)">
+              <button data-star="1">★</button><button data-star="2">★</button><button data-star="3">★</button><button data-star="4">★</button><button data-star="5">★</button>
+            </div>
+            <button class="icon-btn" id="viewer-flag" title="Pick / reject (P / X)">⚑</button>
+            <span class="tool-sep"></span>
+            <button class="btn ghost" id="viewer-open-with" title="Open with another app">Open with ▾</button>
+            <button class="btn ghost danger" id="viewer-delete" title="Delete photo">Delete</button>
+            <button class="btn primary" id="viewer-edit" title="Edit photo">Edit</button>
+          </div>
+        </div>
+
+        <div id="viewer-body">
+          <div id="viewer-canvas-wrap">
+            <canvas id="viewer-canvas"></canvas>
+            <div id="viewer-hud">
+              <div class="hud-left">
+                <span id="viewer-badge" class="badge" hidden></span>
+              </div>
+              <span id="viewer-zoom-label" class="hud-pill">Fit</span>
+              <div class="hud-zoom">
+                <button id="viewer-zoom-out" title="Zoom out">−</button>
+                <button id="viewer-zoom-fit" title="Fit (Ctrl+0)">Fit</button>
+                <button id="viewer-zoom-100" title="100% (Ctrl+1)">100%</button>
+                <button id="viewer-zoom-in" title="Zoom in">+</button>
+              </div>
+            </div>
+            <div id="viewer-loading" class="loading-overlay"><div class="spinner"></div><span id="viewer-loading-text">Loading photo…</span></div>
+          </div>
+          <aside id="viewer-loupe">
+            <div id="viewer-loupe-head">
+              <span>Loupe</span>
+              <span class="hud-pill">100%</span>
+            </div>
+            <div id="viewer-loupe-wrap">
+              <canvas id="viewer-loupe-canvas"></canvas>
+              <div id="viewer-loupe-empty">Hover over the image</div>
+            </div>
+          </aside>
+        </div>
+
+        <div id="viewer-filmstrip-wrap">
+          <div id="viewer-filmstrip"></div>
+        </div>
+      </section>
+
       <section id="editor-view" hidden>
         <div id="editor-top">
           <button class="btn ghost" id="btn-back">← Library</button>

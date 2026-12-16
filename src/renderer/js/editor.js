@@ -84,6 +84,7 @@ export class Editor {
     this._filmRequested = new Set();
     this._filmScrollKey = null;
 
+    this.onBack = null;
     this.pipeline = null;
     this.pipelineError = null;
     try {
@@ -323,7 +324,10 @@ export class Editor {
   }
 
   _bind() {
-    this.el.back.addEventListener('click', () => this.close());
+    this.el.back.addEventListener('click', () => {
+      if (this.onBack) this.onBack();
+      else this.close();
+    });
     this.el.before.addEventListener('click', () => this.toggleBefore());
     this.el.reset.addEventListener('click', () => this.resetEdits());
     this.el.exportBtn.addEventListener('click', () => this.openExport());
@@ -419,9 +423,10 @@ export class Editor {
 
   /* ------------------------------ open/close --------------------------- */
 
-  async open(rel) {
+  async open(rel, { preserveView = false } = {}) {
     const entry = getPhoto(rel);
     if (!entry) return;
+    const prevView = preserveView ? { zoom: this.zoom, pan: { ...this.pan } } : null;
     this.entry = entry;
     this.rel = rel;
     this.edits = normalizeEdits(entry.edits);
@@ -478,6 +483,7 @@ export class Editor {
       this._syncFormatToggle();
 
       this._applyCanvasSize();
+      if (prevView) this._restoreView(prevView);
       this.requestRender();
       this.setLoading(false);
     } catch (err) {
@@ -510,7 +516,18 @@ export class Editor {
     if (!group) return;
     const target = kind === 'raw' ? group.rawRel : group.jpegRel;
     if (!target || target === this.rel) return;
-    this.open(target);
+    this.open(target, { preserveView: true });
+  }
+
+  _restoreView(prevView) {
+    const fit = this._fitSize();
+    const out = this._outputDims();
+    const maxZoom = Math.max(1, (out.w / Math.max(1, fit.w)) * 8);
+    this.zoom = this._clamp(Number(prevView.zoom) || 1, 1, maxZoom);
+    this.pan = {
+      x: Number.isFinite(prevView.pan?.x) ? prevView.pan.x : 0,
+      y: Number.isFinite(prevView.pan?.y) ? prevView.pan.y : 0,
+    };
   }
 
   _syncFormatToggle() {

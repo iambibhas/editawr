@@ -7,14 +7,74 @@
 const { ipcMain, dialog, shell, BrowserWindow } = require('electron');
 const fsp = require('node:fs/promises');
 const path = require('node:path');
+const { execFile } = require('node:child_process');
+const { promisify } = require('node:util');
 
 const proto = require('./protocol');
 const { isRaw, isImage, extOf, readMetadata } = require('./metadata');
 const { buildFolderTree } = require('./library');
 const { exportImage } = require('./exporter');
 const { normalizeDateFormat } = require('./template');
-const { formatBytes, normalizeExclusions } = require('./util');
+const { formatBytes, normalizeExclusions, safeJoin } = require('./util');
 const { findBlurryPhotos, normalizeThreshold, DEFAULT_SENSITIVITY } = require('./blur');
+
+const execFileAsync = promisify(execFile);
+
+async function pathExists(target) {
+  try {
+    await fsp.access(target);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+async function launchLightroomClassic(abs) {
+  if (!(await pathExists(abs))) throw new Error('File not found');
+  if (process.platform === 'darwin') {
+    const home = process.env.HOME || '';
+    const candidates = [
+      '/Applications/Adobe Lightroom Classic/Adobe Lightroom Classic.app',
+      path.join(home, 'Applications/Adobe Lightroom Classic/Adobe Lightroom Classic.app'),
+    ];
+    let app = null;
+    for (const candidate of candidates) {
+      if (await pathExists(candidate)) {
+        app = candidate;
+        break;
+      }
+    }
+    await execFileAsync('open', ['-a', app || 'Adobe Lightroom Classic', abs]);
+    return;
+  }
+  if (process.platform === 'win32') {
+    const bases = [process.env.ProgramFiles, process.env['ProgramFiles(x86)'], process.env.LOCALAPPDATA].filter(Boolean);
+    const candidates = [];
+    for (const base of bases) {
+      candidates.push(path.join(base, 'Adobe', 'Adobe Lightroom Classic', 'Lightroom.exe'));
+      candidates.push(path.join(base, 'Programs', 'Adobe', 'Adobe Lightroom Classic', 'Lightroom.exe'));
+    }
+    let exe = null;
+    for (const candidate of candidates) {
+      if (await pathExists(candidate)) {
+        exe = candidate;
+        break;
+      }
+    }
+    if (!exe) throw new Error('Lightroom Classic was not found. Install it or check the Adobe folder.');
+    await execFileAsync(exe, [abs]);
+    return;
+  }
+  const home = process.env.HOME || '';
+  const candidates = ['/usr/bin/lightroom', '/usr/local/bin/lightroom', path.join(home, '.local/bin/lightroom')];
+  for (const candidate of candidates) {
+    if (await pathExists(candidate)) {
+      await execFileAsync(candidate, [abs]);
+      return;
+    }
+  }
+  throw new Error('Lightroom Classic was not found on this platform.');
+}
 
 function registerIpc(ctx) {
   const handle = (channel, fn) => {
@@ -230,6 +290,49 @@ function registerIpc(ctx) {
     const lib = requireLibrary();
     await lib.removeMissing();
     return { photos: lib.list().map(decorate), stats: lib.stats() };
+  });
+
+  handle('library:delete', async (_e, { rels } = {}) => {
+    const lib = requireLibrary();
+    const targets = Array.isArray(rels) ? [...new Set(rels.filter((r) => typeof r === 'string' && r))] : [];
+    if (!targets.length) throw new Error('No photos to delete');
+    const deleted = [];
+    const failed = [];
+    for (const rel of targets) {
+      let abs;
+      try {
+        abs = safeJoin(lib.root, rel);
+      } catch (err) {
+        failed.push({ rel, error: err.message });
+        continue;
+      }
+      const exists = await pathExists(abs);
+      if (exists) {
+        try {
+          await shell.trashItem(abs);
+        } catch (err) {
+          failed.push({ rel, error: err.message });
+          continue;
+        }
+      }
+      if (lib.catalog.get(rel)) lib.catalog.delete(rel);
+      deleted.push(rel);
+    }
+    await lib.catalog.save();
+    const photos = lib.list().map(decorate);
+    const stats = lib.stats();
+    ctx.broadcast('library:snapshot', photos);
+    ctx.broadcast('library:stats', stats);
+    return { deleted, failed, photos, stats };
+  });
+
+  handle('library:openWith', async (_e, { rel, app } = {}) => {
+    if (app !== 'lightroom-classic') throw new Error('Unsupported application');
+    const { lib, abs } = findEntry(rel);
+    if (!proto.isAllowed(abs)) throw new Error('Access denied');
+    const target = safeJoin(lib.root, rel);
+    await launchLightroomClassic(target);
+    return { rel, app };
   });
 
   handle('library:reveal', async (_e, { rel }) => {

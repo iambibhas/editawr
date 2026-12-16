@@ -156,6 +156,56 @@ async function main() {
     })()`);
     step('jpeg canvas mean', { mean: Math.round(mean) });
     assert(mean > 20 && mean < 235, 'canvas should show the image');
+
+    // Full-screen viewer page: JPEG only, then Edit opens the editor.
+    await js(`window.__editawr.openViewer(${JSON.stringify(jpg.rel)})`);
+    await waitFor('window.__editawr.viewer.isOpen && !window.__editawr.viewer.loading && window.__editawr.viewer.srcW === 1200', 20000, 'viewer jpeg load');
+    const viewerInfo = await js('({ w: window.__editawr.viewer.srcW, h: window.__editawr.viewer.srcH, editRel: window.__editawr.viewer.editRel })');
+    step('viewer opened', viewerInfo);
+    assert(viewerInfo.w === 1200 && viewerInfo.h === 800, 'viewer dimensions');
+    const viewerMean = await js(`(() => {
+      const c = document.createElement('canvas'); c.width = 64; c.height = 64;
+      const x = c.getContext('2d'); x.drawImage(document.getElementById('viewer-canvas'), 0, 0, 64, 64);
+      const d = x.getImageData(0, 0, 64, 64).data; let s = 0;
+      for (let i = 0; i < d.length; i += 4) s += d[i] + d[i + 1] + d[i + 2];
+      return s / (64 * 64 * 3);
+    })()`);
+    assert(viewerMean > 20 && viewerMean < 235, 'viewer canvas should show the image');
+    const loupe = await js(`(async () => {
+      const canvas = document.getElementById('viewer-canvas');
+      const r = canvas.getBoundingClientRect();
+      canvas.dispatchEvent(new PointerEvent('pointermove', { clientX: r.left + r.width / 2, clientY: r.top + r.height / 2, bubbles: true }));
+      await new Promise((res) => requestAnimationFrame(() => requestAnimationFrame(res)));
+      const lc = document.getElementById('viewer-loupe-canvas');
+      const c = document.createElement('canvas'); c.width = 32; c.height = 32;
+      const x = c.getContext('2d'); x.drawImage(lc, 0, 0, 32, 32);
+      const d = x.getImageData(0, 0, 32, 32).data; let s = 0;
+      for (let i = 0; i < d.length; i += 4) s += d[i] + d[i + 1] + d[i + 2];
+      return { mean: s / (32 * 32 * 3), empty: document.getElementById('viewer-loupe-empty').hidden };
+    })()`);
+    step('viewer loupe', { mean: Math.round(loupe.mean), empty: loupe.empty });
+    assert(loupe.empty === true && loupe.mean > 20 && loupe.mean < 235, 'loupe should render the area around the cursor');
+    const viewerTools = await js(`(async () => {
+      document.getElementById('viewer-open-with').click();
+      await new Promise((r) => setTimeout(r, 30));
+      const menu = document.querySelector('.ctx-menu');
+      const items = menu ? [...menu.querySelectorAll('.ctx-item')].map((e) => e.textContent.trim()) : [];
+      document.body.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
+      return { deleteBtn: !!document.getElementById('viewer-delete'), items };
+    })()`);
+    step('viewer tools', viewerTools);
+    assert(viewerTools.deleteBtn, 'viewer should have a delete button');
+    assert(viewerTools.items.some((t) => t.includes('Lightroom Classic')), 'Open with should list Lightroom Classic');
+    await js(`document.getElementById('viewer-delete').click()`);
+    await waitFor(`document.querySelector('.modal-head h3')?.textContent.includes('Delete photo')`, 5000, 'delete confirmation');
+    await js(`document.querySelector('.modal-foot .btn.ghost')?.click()`);
+    await new Promise((r) => setTimeout(r, 100));
+    await js(`document.getElementById('viewer-edit').click()`);
+    await waitFor('window.__editawr.editor.isOpen && window.__editawr.editor.sourceMode === "image" && !window.__editawr.editor.loading', 20000, 'viewer edit opens editor');
+    await js(`document.getElementById('btn-back').click()`);
+    await waitFor('window.__editawr.viewer.isOpen && !window.__editawr.viewer.loading', 20000, 'editor back returns to viewer');
+    await js(`window.__editawr.viewer.close(false)`);
+    await js(`window.__editawr.editor.close()`);
   }
 
   // --- GPU orientation + rotation direction ------------------------------

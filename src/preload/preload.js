@@ -58,6 +58,8 @@ contextBridge.exposeInMainWorld('api', {
     findBlurry: (opts) => invoke('library:find-blurry', opts),
     cancelBlur: () => invoke('library:cancel-blur'),
     removeMissing: () => invoke('library:removeMissing'),
+    delete: (rels) => invoke('library:delete', { rels }),
+    openWith: (rel, app) => invoke('library:openWith', { rel, app }),
     reveal: (rel) => invoke('library:reveal', { rel }),
     onSnapshot: (cb) => subscribe('library:snapshot', cb),
     onPhoto: (cb) => subscribe('library:photo', cb),
