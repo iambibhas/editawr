@@ -103,6 +103,10 @@ class Importer {
         st = await fsp.stat(file);
       } catch (err) {
         errors.push({ file, error: err.message });
+        done++;
+        if (onProgress && (done % 25 === 0 || done === total)) {
+          onProgress({ phase: 'scanning', done, total, bytesTotal, current: path.basename(file) });
+        }
         continue;
       }
       let meta;
@@ -239,8 +243,10 @@ class Importer {
       startedAt: Date.now(),
     };
     this.jobs.set(job.id, job);
+    // Called synchronously so callers can return the job id before the run
+    // finishes (needed to cancel a long-running import).
+    if (hooks.onStart) hooks.onStart(job);
 
-    const channels = [];
     const report = () => {
       if (hooks.onProgress) hooks.onProgress(job);
     };
@@ -305,9 +311,7 @@ class Importer {
           }
           if (identical) {
             job.skipped.push({ sourcePath: item.sourcePath, target, reason: 'exists' });
-            job.done++;
-            job.bytesDone += item.size || 0;
-            throttled();
+            // Progress is accounted for in the finally block below.
             return;
           }
         }

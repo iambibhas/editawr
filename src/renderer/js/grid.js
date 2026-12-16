@@ -51,6 +51,7 @@ export class PhotoGrid {
     this.thumbQueue = this.thumbQueue.filter((rel) => {
       if (rels.has(rel)) return true;
       this.thumbPending.delete(rel);
+      this.thumbRequested.delete(rel);
       removed++;
       return false;
     });

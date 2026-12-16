@@ -182,7 +182,11 @@ class App {
     });
 
     window.api.library.onProgress((p) => {
-      setScan({ active: true, phase: p.phase, done: p.done, total: p.total });
+      if (p.source === 'import') {
+        setScan({ active: p.done < p.total, phase: 'indexing', done: p.done, total: p.total, source: 'import' });
+        return;
+      }
+      setScan({ active: true, phase: p.phase, done: p.done, total: p.total, source: null });
     });
 
     window.api.library.onScanDone((s) => {
@@ -847,9 +851,10 @@ class App {
     const strip = $('scan-strip');
     const stop = $('scan-stop');
     const scan = state.scan;
-    if (stop) stop.hidden = !scan.active;
+    const importIndexing = scan.source === 'import';
+    if (stop) stop.hidden = !scan.active || importIndexing;
     const fast = $('scan-fast');
-    if (fast) fast.hidden = !scan.active;
+    if (fast) fast.hidden = !scan.active || importIndexing;
     if (!scan.active) {
       if (done) {
         strip.hidden = false;
@@ -1049,7 +1054,7 @@ class App {
   async rescan() {
     if (!state.libraryRoot) return this.openLibraryChooser();
     try {
-      setScan({ active: true, phase: 'walking', done: 0, total: 0 });
+      setScan({ active: true, phase: 'walking', done: 0, total: 0, source: null });
       const res = await window.api.library.scan();
       if (res?.photos) {
         state.libraryStats = res.stats || {};

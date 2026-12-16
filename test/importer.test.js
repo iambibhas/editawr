@@ -73,6 +73,32 @@ test('importer: skip mode leaves existing files untouched', async () => {
   const job2 = await importer.run({ items: plan2.items, dest, duplicateMode: 'skip' }, {});
   assert.equal(job2.copied.length, 0);
   assert.equal(job2.skipped.length, 3);
+  assert.equal(job2.done, job2.total, 'skipped files must not be counted twice');
+  assert.equal(job2.bytesDone, job2.bytesTotal, 'skipped bytes must not be counted twice');
+  fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 60 });
+});
+
+test('importer: run exposes the job and cancel stops new copies', async () => {
+  const { dir, card, dest } = await fixture();
+  const importer = new Importer();
+  const plan = await importer.prepare({ source: card, dest, template: 'all/<filename>', duplicateMode: 'rename' });
+  let jobId = null;
+  let cancelAccepted = false;
+  const runPromise = importer.run(
+    { items: plan.items, dest, duplicateMode: 'rename', verify: false },
+    {
+      onStart: (job) => {
+        jobId = job.id;
+        cancelAccepted = importer.cancel(job.id);
+      },
+    },
+  );
+  assert.ok(jobId, 'onStart should fire synchronously before run resolves');
+  const job = await runPromise;
+  assert.equal(cancelAccepted, true);
+  assert.equal(job.cancelled, true);
+  assert.equal(job.copied.length, 0);
+  assert.equal(job.done, 0);
   fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 60 });
 });
 

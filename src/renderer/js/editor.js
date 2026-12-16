@@ -1613,7 +1613,6 @@ export class Editor {
       }
     } finally {
       this.exporting = false;
-    this.upgrading = false;
       this.setLoading(false);
     }
   }

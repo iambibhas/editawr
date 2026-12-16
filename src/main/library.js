@@ -314,19 +314,24 @@ class Library extends EventEmitter {
       }
       added.push({ rel, file, st, entry: this.catalog.get(rel) });
     }
-    this.indexing += added.length;
-    for (const item of added) {
-      this.sem.run(async () => {
-        try {
-          await this.indexOne(item.rel, item.file, item.st, item.entry);
-        } catch (err) {
-          console.error('[library] import index failed', item.rel, err.message);
-        } finally {
-          this.indexing--;
-          this.emit('progress', { phase: 'indexing', done: 0, total: this.indexing });
-        }
-      });
-    }
+    const total = added.length;
+    let done = 0;
+    this.indexing += total;
+    await Promise.all(
+      added.map((item) =>
+        this.sem.run(async () => {
+          try {
+            await this.indexOne(item.rel, item.file, item.st, item.entry);
+          } catch (err) {
+            console.error('[library] import index failed', item.rel, err.message);
+          } finally {
+            this.indexing--;
+            done++;
+            this.emit('progress', { phase: 'indexing', source: 'import', done, total });
+          }
+        }),
+      ),
+    );
     return added
       .filter((item) => this._isVisible(item.rel))
       .map((item) => ({ ...this.catalog.get(item.rel), path: item.file, rel: item.rel }));

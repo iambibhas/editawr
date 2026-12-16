@@ -40,6 +40,7 @@ export class ImportView {
     this.busy = false;
     this.running = false;
     this.jobId = null;
+    this.cancelRequested = false;
     this.prepareSeq = 0;
     this.dateFormat = DEFAULT_DATE_FORMAT;
 
@@ -105,6 +106,7 @@ export class ImportView {
     this.root.hidden = false;
     this.running = false;
     this.jobId = null;
+    this.cancelRequested = false;
     this.el.start.disabled = true;
     this.el.cancel.hidden = true;
     this.el.fill.style.width = '0%';
@@ -426,6 +428,7 @@ export class ImportView {
     const items = this.plan.items.map((it) => ({ ...it, selected: this.selected.has(it.sourcePath) }));
     const plan = { ...this.plan, items };
     this.running = true;
+    this.cancelRequested = false;
     this.el.start.disabled = true;
     this.el.cancel.hidden = false;
     this.el.fill.style.width = '0%';
@@ -433,9 +436,12 @@ export class ImportView {
     try {
       const res = await window.api.importer.run(plan);
       this.jobId = res.jobId;
-      this.el.status.textContent = `Copying ${formatCount(res.total)} files…`;
+      if (this.cancelRequested) window.api.importer.cancel(res.jobId).catch(() => {});
+      if (!this.cancelRequested) this.el.status.textContent = `Copying ${formatCount(res.total)} files…`;
     } catch (err) {
       this.running = false;
+      this.jobId = null;
+      this.cancelRequested = false;
       this.el.cancel.hidden = true;
       this.el.start.disabled = false;
       toast('Import failed', err.message, 'error');
@@ -443,12 +449,17 @@ export class ImportView {
   }
 
   _cancel() {
+    this.cancelRequested = true;
     if (this.jobId) window.api.importer.cancel(this.jobId).catch(() => {});
     this.el.status.textContent = 'Cancelling…';
   }
 
   _onProgress(p) {
     if (!this.running) return;
+    if (this.cancelRequested || p.cancelled) {
+      this.el.status.textContent = 'Cancelling…';
+      return;
+    }
     const pct = p.total ? Math.round((p.done / p.total) * 100) : 0;
     this.el.fill.style.width = `${pct}%`;
     this.el.status.textContent = `${p.done}/${p.total} · ${formatBytes(p.bytesDone)} of ${formatBytes(p.bytesTotal)}${p.failed ? ` · ${p.failed} failed` : ''}`;
@@ -457,12 +468,19 @@ export class ImportView {
   _onDone(result) {
     this.running = false;
     this.jobId = null;
+    this.cancelRequested = false;
     this.el.cancel.hidden = true;
     this.el.start.disabled = false;
     const failed = result.failed?.length || 0;
-    this.el.status.textContent = `Done — ${result.copied} copied in ${(result.ms / 1000).toFixed(1)}s`;
-    this.el.fill.style.width = '100%';
-    if (failed) {
+    if (result.cancelled) {
+      this.el.status.textContent = `Cancelled — ${result.copied} copied`;
+    } else {
+      this.el.status.textContent = `Done — ${result.copied} copied in ${(result.ms / 1000).toFixed(1)}s`;
+      this.el.fill.style.width = '100%';
+    }
+    if (result.cancelled) {
+      toast('Import cancelled', `${result.copied} photo(s) copied before stopping.`, 'info', 6000);
+    } else if (failed) {
       toast('Import finished with errors', `${result.copied} copied, ${failed} failed: ${result.failed[0].error}`, 'error', 9000);
     } else {
       toast('Import complete', `${result.copied} photos copied${result.skipped ? `, ${result.skipped} skipped` : ''}.`, 'success');

@@ -152,6 +152,44 @@ test('library: fast metadata mode defers EXIF until browsed', async () => {
   fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 60 });
 });
 
+test('library: addImported waits for indexing and reports complete progress', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'editawr-add-imported-'));
+  const libDir = path.join(dir, 'lib');
+  fs.mkdirSync(libDir, { recursive: true });
+  const thumbs = new Thumbs({ thumbDir: path.join(dir, 't'), previewDir: path.join(dir, 'p') });
+  const lib = new Library({
+    root: libDir,
+    userDataDir: path.join(dir, 'data'),
+    thumbs,
+    lazyThumbs: false,
+  });
+  await lib.open();
+  const progress = [];
+  lib.on('progress', (p) => progress.push(p));
+  const paths = [];
+  for (const name of ['new-a.jpg', 'new-b.jpg']) {
+    const file = path.join(libDir, '2026', name);
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    await sharp({ create: { width: 64, height: 48, channels: 3, background: '#123456' } })
+      .jpeg()
+      .toFile(file);
+    paths.push(file);
+  }
+  const added = await lib.addImported(paths);
+  assert.equal(added.length, 2);
+  for (const entry of added) {
+    assert.ok(entry.capturedAt, 'returned entries must be fully indexed');
+    assert.ok(entry.thumbKey, 'returned entries must include their indexed thumb key');
+    assert.ok(lib.catalog.get(entry.rel));
+  }
+  const importProgress = progress.filter((p) => p.source === 'import');
+  assert.equal(importProgress.length, 2);
+  assert.equal(importProgress.at(-1).done, importProgress.at(-1).total);
+  assert.equal(lib.indexing, 0);
+  await lib.close();
+  fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 60 });
+});
+
 test('buildFolderTree: direct and recursive counts', () => {
   const tree = buildFolderTree(
     [

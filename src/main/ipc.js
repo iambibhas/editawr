@@ -417,9 +417,13 @@ function registerIpc(ctx) {
     if (!dest) throw new Error('No destination');
     proto.allowRoot(dest);
     const sender = event.sender;
-    const job = await ctx.importer.run(
+    let started = null;
+    const runPromise = ctx.importer.run(
       { items: plan.items, dest, duplicateMode: plan.duplicateMode || 'rename', verify: !!plan.verify },
       {
+        onStart: (j) => {
+          started = j;
+        },
         onProgress: (j) => {
           if (sender.isDestroyed()) return;
           sender.send('import:progress', {
@@ -431,6 +435,7 @@ function registerIpc(ctx) {
             copied: j.copied.length,
             skipped: j.skipped.length,
             failed: j.failed.length,
+            cancelled: j.cancelled,
             current: j.copied[j.copied.length - 1]?.sourcePath || null,
           });
         },
@@ -449,6 +454,7 @@ function registerIpc(ctx) {
               copied: j.copied.length,
               skipped: j.skipped.length,
               failed: j.failed,
+              cancelled: j.cancelled,
               ms: j.ms,
               bytes: j.copied.reduce((n, c) => n + c.size, 0),
               added: added.length,
@@ -457,7 +463,23 @@ function registerIpc(ctx) {
         },
       },
     );
-    return { jobId: job.id, total: job.total };
+    runPromise.catch((err) => {
+      console.error('[import] run failed:', err);
+      if (!sender.isDestroyed()) {
+        sender.send('import:done', {
+          jobId: started?.id || null,
+          copied: 0,
+          skipped: 0,
+          failed: [{ sourcePath: null, error: err?.message || String(err) }],
+          cancelled: false,
+          ms: 0,
+          bytes: 0,
+          added: 0,
+        });
+      }
+    });
+    if (!started) throw new Error('Import did not start');
+    return { jobId: started.id, total: started.total };
   });
 
   handle('import:cancel', async (_e, { jobId }) => ctx.importer.cancel(jobId));

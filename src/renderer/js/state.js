@@ -17,7 +17,7 @@ export const state = {
   folderRecursive: false,
   folderTree: null,
   folderInitialized: false,
-  sort: 'date-desc',
+  sort: 'date-asc',
   thumbSize: 190,
   appInfo: null,
 };
