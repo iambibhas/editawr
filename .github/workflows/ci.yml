@@ -3,7 +3,6 @@ name: CI
 on:
   push:
     branches: [main]
-    tags: ['v*']
   pull_request:
   workflow_dispatch:
 
@@ -29,9 +28,8 @@ jobs:
 
   package:
     name: Package (${{ matrix.name }})
-    # Installers are only built for release tags or explicit manual runs.
-    # Main pushes and PRs only run unit tests, saving release-runner time.
-    if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
+    # Packaging is available on manual workflow runs for local testing.
+    if: github.event_name == 'workflow_dispatch'
     needs: unit-tests
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
@@ -64,14 +62,6 @@ jobs:
           sudo apt-get install -y --no-install-recommends fakeroot libopenjp2-tools
       - run: npm ci
       - run: node scripts/vendor.js
-      - name: Use release tag as app version
-        if: startsWith(github.ref, 'refs/tags/v')
-        shell: bash
-        run: |
-          version="${GITHUB_REF_NAME#v}"
-          echo "Using tag version: $version"
-          npm pkg set version="$version"
-          node -p "require('./package.json').version"
       - run: npx electron-builder ${{ matrix.args }} --publish never
       - uses: actions/upload-artifact@v7
         with:
@@ -79,35 +69,3 @@ jobs:
           path: ${{ matrix.artifacts }}
           if-no-files-found: error
           retention-days: 14
-
-  release:
-    name: Attach packages to release
-    # Only tags create/update a GitHub Release. Create the release first if you
-    # want to write the notes yourself; otherwise this creates one.
-    if: startsWith(github.ref, 'refs/tags/v')
-    needs: package
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/checkout@v5
-        with:
-          fetch-depth: 0
-      - uses: actions/download-artifact@v8
-        with:
-          pattern: editawr-*
-          merge-multiple: true
-          path: release-assets
-      - name: Include installer script
-        run: cp install.sh release-assets/install.sh
-      - name: Attach installers
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-        run: |
-          ls -lh release-assets
-          if gh release view "${GITHUB_REF_NAME}" >/dev/null 2>&1; then
-            gh release upload "${GITHUB_REF_NAME}" release-assets/* --clobber
-          else
-            gh release create "${GITHUB_REF_NAME}" release-assets/* --title "${GITHUB_REF_NAME}" --generate-notes
-          fi

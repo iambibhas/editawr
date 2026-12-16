@@ -13,9 +13,10 @@ OS signing rules mean each installer should be built on its target OS.
 | macOS | x64 or arm64 | Local `.app` / optional `.dmg` | macOS of the same architecture (no CI artifact) |
 | Linux | x64 or arm64 | `.AppImage` + `.deb` | Linux of the same architecture |
 
-CI publishes **Windows and Linux** artifacts. macOS is built locally from
-source with `install.sh` or the electron-builder commands below; there are no
-prebuilt macOS releases.
+CI can package **Windows and Linux** artifacts on manual workflow runs. macOS is
+built locally from source with `install.sh` or the electron-builder commands
+below. Installation is always built from source (the `main` branch or a local
+checkout); there are no prebuilt release downloads.
 
 `macOS` packages **must** be produced on macOS: DMG creation, code signing and
 notarization need Apple tooling. Do not try to build a macOS DMG on Windows or
@@ -203,7 +204,7 @@ directories:
   buildResources: build
 ```
 
-Add these files before producing a release:
+Add these files before packaging the app:
 
 ```text
 build/icon.ico    Windows, 256x256
@@ -217,8 +218,8 @@ Optional Windows installer art: `build/installerIcon.ico` and
 
 ## Code signing
 
-CI builds **unsigned Windows and Linux** packages by default. Release builds should
-be signed.
+CI builds **unsigned Windows and Linux** packages by default. Local builds can be
+signed if you want to distribute them.
 
 ### Windows
 
@@ -267,8 +268,8 @@ APPLE_API_KEY_ID=XXXXXXXXXX
 APPLE_API_ISSUER=xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx
 ```
 
-Enable hardened runtime and notarization in `electron-builder.yml` for release
-builds, for example:
+Enable hardened runtime and notarization in `electron-builder.yml` for
+distributed builds, for example:
 
 ```yaml
 mac:
@@ -320,13 +321,11 @@ sudo apt-get -f install
 
 ## GitHub Actions
 
-`.github/workflows/ci.yml` contains three jobs:
+`.github/workflows/ci.yml` contains two jobs:
 
-1. **Unit tests** — Ubuntu and Windows, on every push to `main`, every PR,
-   and every release tag.
+1. **Unit tests** — Ubuntu and Windows, on every push to `main` and every PR.
 2. **Package** — Windows x64 and Linux x64, after the unit tests pass.
-   Packaging runs only for `v*` tags and manual workflow runs. Pushes to
-   `main` and pull requests run the unit tests only.
+   Packaging runs only on manual workflow runs (`workflow_dispatch`).
 
 The package job:
 
@@ -335,51 +334,18 @@ The package job:
 - runs electron-builder with `--publish never`
 - uploads the installer(s) as a workflow artifact for 14 days
 
-Trigger a packaging run:
-
-1. Open **Actions → CI → Run workflow** on the branch you want to build.
-2. Or push a version tag:
-   ```bash
-   git tag v0.1.0
-   git push origin v0.1.0
-   ```
-
-Main pushes and pull requests intentionally skip packaging to save runner
-minutes.
+Trigger a packaging run from **Actions → CI → Run workflow** on the branch you
+want to build. Main pushes and pull requests intentionally skip packaging to
+save runner minutes.
 
 Download the result from the workflow run's **Artifacts** section:
 `editawr-windows-x64` and `editawr-linux-x64`.
 
-### GitHub Releases
-
-For a `v*` tag, the `release` job runs after all package jobs, downloads the
-two artifact bundles, and attaches the installers to the GitHub Release for
-that tag. It also attaches `install.sh`, which enables:
-
-```bash
-curl -fsSL https://github.com/iambibhas/editawr/releases/latest/download/install.sh | bash
-```
-
-If the release already exists, assets are added to it; if it does not, the job
-creates the release with generated notes. Releases created before the installer
-asset existed (for example v0.1.2) need `install.sh` uploaded manually, or can
-use `raw.githubusercontent.com/.../main/install.sh` instead.
-
-This does not run for a release created before the job existed, and re-running
-an old workflow run uses the old workflow file. In that case, download the
-artifacts from the workflow run and attach them manually:
-
-```bash
-gh release upload v0.1.0 /path/to/EditAWr-* --clobber
-```
-
-Or use the GitHub UI: **Releases → the release → Edit → Attach binaries**.
-
 ### Adding signing to CI
 
-CI currently publishes only Windows and Linux, and those builds are unsigned by
-default. For Windows, set `CSC_LINK` and `CSC_KEY_PASSWORD` as repository
-secrets and pass them to the electron-builder step.
+CI builds only Windows and Linux, and those builds are unsigned by default. For
+Windows, set `CSC_LINK` and `CSC_KEY_PASSWORD` as repository secrets and pass
+them to the electron-builder step.
 
 macOS signing/notarization is handled in local builds; see **Code signing**
 above. If macOS CI is re-added later, configure `CSC_LINK`,
@@ -387,12 +353,12 @@ above. If macOS CI is re-added later, configure `CSC_LINK`,
 `APPLE_TEAM_ID` (or the API-key equivalents), enable `mac.notarize` and
 hardened runtime, and remove `CSC_IDENTITY_AUTO_DISCOVERY=false`.
 
-Keep signing secrets out of pull-request workflows. The package and release
-jobs never run on pull requests, which is the safer pattern.
+Keep signing secrets out of pull-request workflows. The package job never runs
+on pull requests, which is the safer pattern.
 
 ### macOS builds
 
-There are no macOS artifacts in CI or on new Releases. Build locally on a Mac:
+There are no macOS artifacts in CI. Build locally on a Mac:
 
 ```bash
 npm ci
@@ -413,13 +379,6 @@ Electron binary, but `sharp` will still be the x64 native module installed by
 The repository's `install.sh` automates the local macOS build, ad-hoc signing,
 and installation to `~/Applications` (or `/Applications` with `--system`).
 
-Older releases may still have `.dmg` assets. Delete them from the release page
-with the GitHub UI or:
-
-```bash
-gh release delete-asset <tag> <asset-name> --yes
-```
-
 ### Adding another architecture
 
 Add a matrix entry that runs on a runner of that architecture. For example,
@@ -436,7 +395,7 @@ for Windows arm64:
 
 ## Verification checklist
 
-Before publishing a build:
+Before using or distributing a build:
 
 1. Install/launch the packaged app, not just the dev build.
 2. Open a JPEG and a NEF.
@@ -465,36 +424,10 @@ Before publishing a build:
 | `npm ci` cannot find sharp binaries | Optional dependencies were omitted | Re-run without `--omit=optional` |
 | Build is huge | Tests/docs or unpacked output included | Keep the `files`/`asarUnpack` config tight; delete `dist/` before a clean build |
 
-## Release checklist
+## Versioning
 
-Tag builds inherit their version from the tag. Pushing `v0.1.3` produces
-`EditAWr-0.1.3-*` even if `package.json` still says `0.1.2`: CI writes the tag
-version into `package.json` inside the runner before electron-builder runs.
-
-For local builds, where there is no release tag, update the version yourself:
-
-```bash
-# Creates a commit and tag as well
-npm version patch
-
-git push origin main
-git push origin --tags
-```
-
-Or update the version without creating a tag/commit:
+Update the version in `package.json` for local builds if needed:
 
 ```bash
 npm version patch --no-git-tag-version
 ```
-
-Or create the tag manually:
-
-```bash
-git tag v0.1.3
-git push origin v0.1.3
-```
-
-The tag triggers the package jobs, and the release job attaches the installers
-to the matching GitHub Release. Review them, sign them if the release requires
-it, then publish. The repository does not configure `electron-updater`; add it
-only after signing is in place.

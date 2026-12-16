@@ -73,16 +73,16 @@ From a checkout:
 ./install.sh
 ```
 
-Or, once a release includes the installer asset:
+Or directly from the `main` branch:
 
 ```bash
-curl -fsSL https://github.com/iambibhas/editawr/releases/latest/download/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/iambibhas/editawr/main/install.sh | bash
 ```
 
-That runs the script directly from the latest GitHub Release. Prefer to read it first:
+Prefer to read it first, or need `--system` on macOS so `sudo` can prompt normally:
 
 ```bash
-curl -fsSL https://github.com/iambibhas/editawr/releases/latest/download/install.sh -o install.sh
+curl -fsSL https://raw.githubusercontent.com/iambibhas/editawr/main/install.sh -o install.sh
 less install.sh
 bash install.sh
 ```
@@ -90,30 +90,16 @@ bash install.sh
 Pass installer options after `bash -s --`:
 
 ```bash
-curl -fsSL https://github.com/iambibhas/editawr/releases/latest/download/install.sh | bash -s -- --version 0.1.3
-curl -fsSL https://github.com/iambibhas/editawr/releases/latest/download/install.sh | bash -s -- --uninstall
+curl -fsSL https://raw.githubusercontent.com/iambibhas/editawr/main/install.sh | bash -s -- --uninstall
 ```
 
-On Linux it downloads the latest AppImage release and installs it under `~/.local`. On macOS there are **no prebuilt release artifacts**; the script builds from source, ad-hoc signs the app, and installs it to `~/Applications`. Node.js 22.12+ is required on macOS.
+The installer builds from the `main` branch (or the current checkout when run from one). On Linux it installs under `~/.local`; on macOS it ad-hoc signs the app and installs it to `~/Applications`. Node.js 22.12+ and npm are required on both platforms.
 
-For `--system` on macOS, download the script first so `sudo` can prompt normally:
-
-```bash
-curl -fsSL https://github.com/iambibhas/editawr/releases/latest/download/install.sh -o install.sh
-bash install.sh --system
-```
-
-The latest release (v0.1.2 at the time of writing) predates the installer asset. Until a new release is published, use the checkout command above or:
-
-```bash
-curl -fsSL https://raw.githubusercontent.com/iambibhas/editawr/main/install.sh | bash
-```
-
-Only run scripts you trust. `curl | bash` executes whatever GitHub serves; the pinned release asset is more reproducible than the `main` branch.
+Only run scripts you trust. `curl | bash` executes whatever GitHub serves on the `main` branch.
 
 ### macOS: “EditAWr is damaged”
 
-New macOS releases are source-only. If you installed an older, unsigned DMG, macOS may report it as damaged because it was never notarized. Clear the quarantine flag:
+EditAWr is built from source. If you installed an older, unsigned DMG, macOS may report it as damaged because it was never notarized. Clear the quarantine flag:
 
 ```bash
 xattr -dr com.apple.quarantine /Applications/EditAWr.app
@@ -346,7 +332,7 @@ npm run pack        # unpacked app for the current OS
 npm run dist        # installer(s) for the current OS
 ```
 
-GitHub Actions packages Windows x64 and Linux x64 on `v*` tags or a manual workflow run. Tag builds use the tag (without `v`) as the app/artifact version and attach the installers to the matching GitHub Release. macOS is built locally with `./install.sh` or `npm run pack`; no macOS binaries are published.
+GitHub Actions runs unit tests on pushes to `main` and pull requests. Manual workflow runs can also package Windows x64 and Linux x64 for local testing; no GitHub Releases are published. macOS is built locally with `./install.sh` or `npm run pack`.
 
 ## Known limitations / roadmap
 
