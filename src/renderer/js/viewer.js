@@ -21,7 +21,6 @@ export class Viewer {
       zoomLabel: document.getElementById('viewer-zoom-label'),
       filename: document.getElementById('viewer-filename'),
       meta: document.getElementById('viewer-meta'),
-      rating: document.getElementById('viewer-rating'),
       flag: document.getElementById('viewer-flag'),
       back: document.getElementById('viewer-back'),
       edit: document.getElementById('viewer-edit'),
@@ -106,13 +105,6 @@ export class Viewer {
       );
     });
     this.el.flag.addEventListener('click', () => this.cycleFlag());
-    for (const btn of this.el.rating.querySelectorAll('button')) {
-      btn.addEventListener('click', () => {
-        const n = Number(btn.dataset.star);
-        const entry = this._groupEntry();
-        this.setRating(entry && Number(entry.rating) === n ? 0 : n);
-      });
-    }
 
     document.getElementById('viewer-zoom-in').addEventListener('click', () => this.zoomBy(1.4));
     document.getElementById('viewer-zoom-out').addEventListener('click', () => this.zoomBy(1 / 1.4));
@@ -470,7 +462,7 @@ export class Viewer {
     if (text) this.el.loadingText.textContent = text;
   }
 
-  /* ------------------------------ header/rating ------------------------ */
+  /* ------------------------------ header ------------------------------- */
 
   _groupEntry() {
     return (
@@ -486,15 +478,7 @@ export class Viewer {
     if (!e) return;
     this.el.filename.textContent = e.name;
     this.el.meta.textContent = metaLine(e);
-    this._syncRating(e.rating || 0);
     this._syncFlag(e.flag);
-  }
-
-  _syncRating(value) {
-    const n = Number(value) || 0;
-    for (const btn of this.el.rating.querySelectorAll('button')) {
-      btn.classList.toggle('on', Number(btn.dataset.star) <= n);
-    }
   }
 
   _syncFlag(flag) {
@@ -506,22 +490,6 @@ export class Viewer {
 
   _actionRel() {
     return this.groupRel || this.rel;
-  }
-
-  async setRating(n) {
-    const rel = this._actionRel();
-    if (!rel) return;
-    this._syncRating(n);
-    this.entry = { ...(this.entry || {}), rating: n };
-    patchPhotoLocal(rel, { rating: n });
-    try {
-      const updated = await window.api.library.update(rel, { rating: n });
-      if (updated) patchPhotoLocal(rel, updated);
-    } catch (err) {
-      toast('Could not save rating', err.message, 'error');
-    }
-    this._syncHeader();
-    this.renderFilmstrip();
   }
 
   async cycleFlag() {

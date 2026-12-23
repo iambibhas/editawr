@@ -12,7 +12,7 @@ export const state = {
   mode: 'library',
   drives: [],
   scan: { active: false, phase: '', done: 0, total: 0 },
-  filter: { search: '', rating: 0, flag: 'all', raw: 'all' },
+  filter: { search: '', flag: 'all', raw: 'all' },
   folder: '', // '' = library root, null = all photos, 'a/b' = folder path
   folderRecursive: false,
   folderTree: null,
@@ -88,10 +88,9 @@ function combinePair(raw, jpg) {
     thumbRel: thumbEntry.rel,
     thumbUrl: thumbEntry.thumbUrl || null,
     thumbFailed: candidates.every((e) => e.thumbFailed && !e.thumbUrl),
-    rating: Math.max(Number(raw.rating) || 0, Number(jpg.rating) || 0),
     flag: raw.flag || jpg.flag || null,
     editSummary: Math.max(Number(raw.editSummary) || 0, Number(jpg.editSummary) || 0),
-    // Prefer loaded metadata (RAW when both are loaded), keep raw rating/flags.
+    // Prefer loaded metadata (RAW when both are loaded), keep raw flags.
     capturedAt: meta.capturedAt || raw.capturedAt || jpg.capturedAt,
     capturedOffset: meta.capturedOffset ?? raw.capturedOffset ?? jpg.capturedOffset ?? null,
     capturedEpoch: meta.capturedEpoch || raw.capturedEpoch || jpg.capturedEpoch,
@@ -303,8 +302,8 @@ export function inFolderScope(rel) {
 
 function matches(p) {
   const f = state.filter;
-  if (f.rating && (Number(p.rating) || 0) < f.rating) return false;
   if (f.flag === 'picked' && p.flag !== 'picked') return false;
+  if (f.flag === 'not-picked' && p.flag === 'picked') return false;
   if (f.flag === 'rejected' && p.flag !== 'rejected') return false;
   if (f.raw === 'raw' && !p.isRaw) return false;
   if (f.raw === 'edited' && !(p.editSummary > 0)) return false;
@@ -321,7 +320,6 @@ export function visiblePhotos() {
   const s = state.sort;
   if (s === 'name-asc') list.sort((a, b) => String(a.name).localeCompare(String(b.name), undefined, { numeric: true }));
   else if (s === 'date-asc') list.sort((a, b) => (a.capturedEpoch || 0) - (b.capturedEpoch || 0));
-  else if (s === 'rating-desc') list.sort((a, b) => (b.rating || 0) - (a.rating || 0) || (b.capturedEpoch || 0) - (a.capturedEpoch || 0));
   else list.sort((a, b) => (b.capturedEpoch || 0) - (a.capturedEpoch || 0) || String(a.name).localeCompare(String(b.name), undefined, { numeric: true }));
   return list;
 }

@@ -38,7 +38,6 @@ export class Editor {
       zoomLabel: document.getElementById('zoom-label'),
       filename: document.getElementById('ed-filename'),
       meta: document.getElementById('ed-meta'),
-      rating: document.getElementById('ed-rating'),
       flag: document.getElementById('ed-flag'),
       before: document.getElementById('ed-before'),
       reset: document.getElementById('ed-reset'),
@@ -332,12 +331,6 @@ export class Editor {
     this.el.reset.addEventListener('click', () => this.resetEdits());
     this.el.exportBtn.addEventListener('click', () => this.openExport());
     this.el.flag.addEventListener('click', () => this.cycleFlag());
-    for (const btn of this.el.rating.querySelectorAll('button')) {
-      btn.addEventListener('click', () => {
-        const n = Number(btn.dataset.star);
-        this.setRating(this.edits && this.entry && Number(this.entry.rating) === n ? 0 : n);
-      });
-    }
 
     document.getElementById('ed-rot-left').addEventListener('click', () => this.rotate(-1));
     document.getElementById('ed-rot-right').addEventListener('click', () => this.rotate(1));
@@ -477,8 +470,6 @@ export class Editor {
 
       this.el.filename.textContent = entry.name;
       this.el.meta.textContent = metaLine(entry);
-      this.el.rating.dataset.value = String(entry.rating || 0);
-      this._syncRating(entry.rating || 0);
       this._syncFlag(entry.flag);
       this._syncFormatToggle();
 
@@ -825,23 +816,15 @@ export class Editor {
     if (text) this.el.loadingText.textContent = text;
   }
 
-  /* ------------------------------ header/rating ------------------------ */
+  /* ------------------------------ header ------------------------------- */
 
   _syncHeader() {
     const e = state.byRel.get(this.rel) || this.entry;
     if (!e) return;
     this.el.filename.textContent = e.name;
     this.el.meta.textContent = metaLine(e);
-    this._syncRating(e.rating || 0);
     this._syncFlag(e.flag);
     this._syncFormatToggle();
-  }
-
-  _syncRating(value) {
-    const n = Number(value) || 0;
-    for (const btn of this.el.rating.querySelectorAll('button')) {
-      btn.classList.toggle('on', Number(btn.dataset.star) <= n);
-    }
   }
 
   _syncFlag(flag) {
@@ -849,20 +832,6 @@ export class Editor {
     btn.classList.toggle('on', flag === 'picked');
     btn.classList.toggle('rejected', flag === 'rejected');
     btn.title = flag === 'picked' ? 'Picked (P)' : flag === 'rejected' ? 'Rejected (X)' : 'Neither';
-  }
-
-  async setRating(n) {
-    if (!this.rel) return;
-    this._syncRating(n);
-    this.entry = { ...(this.entry || {}), rating: n };
-    patchPhotoLocal(this.rel, { rating: n });
-    try {
-      const updated = await window.api.library.update(this.rel, { rating: n });
-      if (updated) patchPhotoLocal(this.rel, updated);
-    } catch (err) {
-      toast('Could not save rating', err.message, 'error');
-    }
-    this.renderFilmstrip();
   }
 
   async cycleFlag() {

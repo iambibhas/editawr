@@ -342,7 +342,7 @@ class Library extends EventEmitter {
     if (!entry) return null;
     const allowed = {};
     for (const key of [
-      'rating', 'flag', 'blurRejected', 'colorLabel', 'edits', 'rawMode', 'rawNote', 'width', 'height', 'crop',
+      'flag', 'blurRejected', 'colorLabel', 'edits', 'rawMode', 'rawNote', 'width', 'height', 'crop',
       'thumbKey', 'thumbFailed', 'metaLoaded', 'capturedAt', 'capturedOffset', 'capturedEpoch',
       'dateSource', 'orientation', 'camera', 'lens', 'iso', 'aperture', 'shutter', 'focalLength',
     ]) {

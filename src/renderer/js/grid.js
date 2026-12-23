@@ -1,6 +1,6 @@
 /** Virtualised photo grid: only the visible rows exist in the DOM. */
 import { state, getPhoto, patchPhotoLocal, groupForRel } from './state.js';
-import { formatDate, extOf, stars } from './format.js';
+import { formatDate, extOf } from './format.js';
 import { toast } from './ui.js';
 
 const GAP = 12;
@@ -199,6 +199,14 @@ export class PhotoGrid {
         b.textContent = extOf(photo.rawName || photo.name) || 'RAW';
         thumb.appendChild(b);
       }
+      if (photo.flag === 'picked') {
+        const b = document.createElement('span');
+        b.className = 'pick-badge';
+        b.textContent = '✓';
+        b.title = 'Pick';
+        thumb.appendChild(b);
+        el.classList.add('picked');
+      }
       if (photo.missing) {
         const b = document.createElement('span');
         b.className = 'missing';
@@ -213,18 +221,7 @@ export class PhotoGrid {
       name.className = 'name';
       name.textContent = photo.name;
       meta.appendChild(name);
-      if (photo.rating) {
-        const s = document.createElement('span');
-        s.className = 'stars';
-        s.textContent = '★'.repeat(Math.min(5, photo.rating));
-        meta.appendChild(s);
-      }
-      if (photo.flag === 'picked') {
-        const f = document.createElement('span');
-        f.className = 'flag';
-        f.textContent = '⚑';
-        meta.appendChild(f);
-      } else if (photo.flag === 'rejected') {
+      if (photo.flag === 'rejected') {
         const f = document.createElement('span');
         f.className = 'reject';
         f.textContent = '✕';

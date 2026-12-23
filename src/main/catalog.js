@@ -33,11 +33,31 @@ class Catalog {
           updatedAt: parsed.updatedAt || Date.now(),
           entries: parsed.entries || {},
         };
+        if (this._migrateRatings()) this.markDirty();
       }
     } catch (err) {
       if (err.code !== 'ENOENT') console.warn('[catalog] load failed:', err.message);
     }
     return this.data;
+  }
+
+  /**
+   * The star rating system was removed. Convert legacy 5-star entries into
+   * picks and drop the obsolete `rating` field everywhere.
+   */
+  _migrateRatings() {
+    let changed = false;
+    for (const entry of Object.values(this.data.entries)) {
+      if (!entry || !Object.prototype.hasOwnProperty.call(entry, 'rating')) continue;
+      const rating = Number(entry.rating) || 0;
+      if (rating >= 5) {
+        entry.flag = 'picked';
+        entry.blurRejected = false;
+      }
+      delete entry.rating;
+      changed = true;
+    }
+    return changed;
   }
 
   get(rel) {

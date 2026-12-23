@@ -315,12 +315,12 @@ async function main() {
     assert(Math.max(dims.width, dims.height) === 1600, 'export should honour resize');
   }
 
-  // --- rating persistence ------------------------------------------------
+  // --- flag persistence --------------------------------------------------
   const anyPhoto = photos[0];
-  await js(`window.api.library.update(${JSON.stringify(anyPhoto.rel)}, { rating: 5, flag: 'picked' })`);
-  const after = await js(`(() => { const p = window.__editawrState.byRel.get(${JSON.stringify(anyPhoto.rel)}); return { rating: p.rating, flag: p.flag }; })()`);
-  step('rating/flag', after);
-  assert(after.rating === 5 && after.flag === 'picked', 'rating and flag should persist');
+  await js(`window.api.library.update(${JSON.stringify(anyPhoto.rel)}, { flag: 'picked' })`);
+  const after = await js(`(() => { const p = window.__editawrState.byRel.get(${JSON.stringify(anyPhoto.rel)}); return { flag: p.flag, rating: p.rating }; })()`);
+  step('flag', after);
+  assert(after.flag === 'picked' && after.rating === undefined, 'flag should persist and ratings should be gone');
 
   // --- import from a "card" ---------------------------------------------
   await js(`window.__editawr.importer.close()`);

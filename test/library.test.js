@@ -53,13 +53,12 @@ test('library: scans folders, indexes metadata, generates thumbs and skips Expor
   await lib.scan();
   assert.equal(lib.list()[0].indexedAt, before);
 
-  // Edits + rating persist through the catalog.
-  await lib.update(entry.rel, { rating: 4, flag: 'picked', edits: { exposure: 1 } });
+  // Edits + flags persist through the catalog.
+  await lib.update(entry.rel, { flag: 'picked', edits: { exposure: 1 } });
   await lib.close();
   const lib2 = new Library({ root: libDir, userDataDir: path.join(dir, 'data'), thumbs, lazyThumbs: false });
   await lib2.open();
   const reloaded = lib2.list()[0];
-  assert.equal(reloaded.rating, 4);
   assert.equal(reloaded.flag, 'picked');
   assert.equal(reloaded.edits.exposure, 1);
   await lib2.close();

@@ -129,12 +129,6 @@ class App {
         this.renderChips();
       });
     }
-    for (const chip of document.querySelectorAll('#rating-filters .chip')) {
-      chip.addEventListener('click', () => {
-        setFilter({ rating: Number(chip.dataset.rating) });
-        this.renderChips();
-      });
-    }
     for (const chip of document.querySelectorAll('#raw-filters .chip')) {
       chip.addEventListener('click', () => {
         setFilter({ raw: chip.dataset.raw });
@@ -350,7 +344,7 @@ class App {
     const node = this.findFolderNode(state.folder);
     const hasSubPhotos = !!(node && node.total > node.direct);
     const f = state.filter;
-    const filtering = !!(f.search.trim() || f.rating || f.flag !== 'all' || f.raw !== 'all');
+    const filtering = !!(f.search.trim() || f.flag !== 'all' || f.raw !== 'all');
     const scopeName = this.folderLabel(state.folder);
     const buttons = [];
     let title = 'No photos match';
@@ -404,7 +398,7 @@ class App {
   }
 
   resetFilters() {
-    setFilter({ search: '', rating: 0, flag: 'all', raw: 'all' });
+    setFilter({ search: '', flag: 'all', raw: 'all' });
     $('search').value = '';
     this.renderChips();
   }
@@ -742,7 +736,6 @@ class App {
   renderChips() {
     const f = state.filter;
     for (const chip of document.querySelectorAll('#flag-filters .chip')) chip.classList.toggle('active', chip.dataset.flag === f.flag);
-    for (const chip of document.querySelectorAll('#rating-filters .chip')) chip.classList.toggle('active', Number(chip.dataset.rating) === f.rating);
     for (const chip of document.querySelectorAll('#raw-filters .chip')) chip.classList.toggle('active', chip.dataset.raw === f.raw);
   }
 
@@ -779,7 +772,7 @@ class App {
       <div class="path">${escapeHtml(state.libraryRoot)}</div>
       <div class="stat-row"><span>RAW files</span><b>${formatCount(state.photos.filter((p) => p.isRaw).length)}</b></div>
       <div class="stat-row"><span>Edited</span><b>${formatCount(state.photos.filter((p) => p.editSummary > 0).length)}</b></div>
-      ${hidden ? `<div class="stat-row" title="Excluded by scan settings; ratings and edits are preserved"><span>Hidden by scan rules</span><b>${formatCount(hidden)}</b></div>` : ''}
+      ${hidden ? `<div class="stat-row" title="Excluded by scan settings; flags and edits are preserved"><span>Hidden by scan rules</span><b>${formatCount(hidden)}</b></div>` : ''}
       ${missing ? `<div class="stat-row" style="color:var(--red)"><span>Missing</span><b>${formatCount(missing)}</b></div>` : ''}
       <div class="stat-row"><span>Scan scope</span><b style="font-weight:450;color:var(--text-2)">${escapeHtml(this.scanScopeLabel(stats))}</b></div>
       <div style="display:flex;gap:10px;margin-top:8px;flex-wrap:wrap">
@@ -1162,24 +1155,6 @@ class App {
     }
   }
 
-  async rateActive(n) {
-    if (this.editor.isOpen) return this.editor.setRating(n);
-    if (this.viewer.isOpen) return this.viewer.setRating(n);
-    const rel = state.activeRel;
-    if (!rel) return;
-    return this.setPhotoRating(rel, n);
-  }
-
-  async setPhotoRating(rel, n) {
-    patchPhotoLocal(rel, { rating: n });
-    try {
-      const updated = await window.api.library.update(rel, { rating: n });
-      if (updated) patchPhotoLocal(rel, updated);
-    } catch (err) {
-      toast('Could not save rating', err.message, 'error');
-    }
-  }
-
   async flagActive(kind) {
     if (this.editor.isOpen) return this.editor.setFlag(kind);
     if (this.viewer.isOpen) return this.viewer.setFlag(kind);
@@ -1203,17 +1178,11 @@ class App {
     const photo = getPhoto(rel);
     if (!photo) return;
     if (!state.selected.has(rel)) setActive(rel);
-    const rating = photo.rating || 0;
     showContextMenu(
       [
         { label: 'View photo', hint: 'Enter', action: () => this.openViewer(rel) },
         { label: 'Edit photo', action: () => this.openEditor(rel) },
         { label: 'Reveal in file manager', action: () => window.api.library.reveal(rel) },
-        'sep',
-        { label: '★ 1 star', action: () => this.setPhotoRating(rel, 1) },
-        { label: '★★★ 3 stars', action: () => this.setPhotoRating(rel, 3) },
-        { label: '★★★★★ 5 stars', hint: rating ? `${rating} now` : '', action: () => this.setPhotoRating(rel, 5) },
-        { label: 'Clear rating', disabled: !rating, action: () => this.setPhotoRating(rel, 0) },
         'sep',
         { label: 'Flag as pick', hint: 'P', action: () => this.setPhotoFlag(rel, 'picked') },
         { label: 'Reject', hint: 'X', action: () => this.setPhotoFlag(rel, 'rejected') },
@@ -1280,7 +1249,7 @@ class App {
         <input type="text" id="st-exclude" class="mono" spellcheck="false"
           placeholder="backup, 2023/Originals" value="${escapeHtml((s.excludedFolders || []).join(', '))}" />
         <div class="hint">
-          Comma-separated folder names or relative paths (case-insensitive). Hidden photos stay in the catalog with their ratings and edits, and reappear when the rules change.
+          Comma-separated folder names or relative paths (case-insensitive). Hidden photos stay in the catalog with their flags and edits, and reappear when the rules change.
           Date-folder imports (e.g. <span class="mono">&lt;date&gt;/&lt;filename&gt;</span>) need “Index photos in subfolders”.
           “Skip EXIF” makes first scans of 10k+ files on a slow disk much faster; camera/date info fills in as you browse.
         </div>
@@ -1417,7 +1386,6 @@ class App {
         <kbd>F5</kbd><span>Rescan library</span>
         <kbd>Enter</kbd><span>Open photo in viewer (in viewer: edit)</span>
         <kbd>← ↑ → ↓</kbd><span>Move selection / previous & next photo</span>
-        <kbd>0 – 5</kbd><span>Set star rating</span>
         <kbd>P / X / U</kbd><span>Pick / reject / clear flag</span>
         <kbd>[ / ]</kbd><span>Rotate 90°</span>
         <kbd>\\</kbd><span>Before / after</span>
@@ -1608,10 +1576,6 @@ class App {
         }
       }
 
-      if (/^[0-5]$/.test(key)) {
-        this.rateActive(Number(key));
-        return;
-      }
       if (key.toLowerCase() === 'p') {
         this.flagActive('picked');
         return;

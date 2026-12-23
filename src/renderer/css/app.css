@@ -266,12 +266,19 @@ button { cursor: pointer; }
 .tile .meta { padding: 6px 8px 7px; display: flex; align-items: center; gap: 6px; }
 .tile .name { flex: 1; min-width: 0; font-size: 11px; color: var(--text-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tile .fmt { font-size: 9.5px; letter-spacing: 0.04em; color: var(--text-3); border: 1px solid var(--line); border-radius: 3px; padding: 0 3px; }
-.tile .stars { color: var(--accent); font-size: 9px; letter-spacing: 1px; }
-.tile .flag { color: var(--green); font-size: 10px; }
 .tile .reject { color: var(--red); font-size: 10px; }
 .tile .edit-badge { position: absolute; top: 6px; left: 6px; background: rgba(10, 12, 15, 0.72); border: 1px solid rgba(255, 255, 255, 0.14); color: var(--accent); font-size: 9.5px; font-weight: 600; border-radius: 4px; padding: 1px 5px; backdrop-filter: blur(4px); }
 .tile .raw-badge { position: absolute; top: 6px; right: 6px; background: rgba(10, 12, 15, 0.72); color: #c9d4e2; font-size: 9px; letter-spacing: 0.05em; border-radius: 4px; padding: 1px 4px; }
 .tile .raw-badge.paired { color: var(--accent); border: 1px solid rgba(255, 179, 71, 0.35); }
+.tile .pick-badge {
+  position: absolute; left: 6px; bottom: 6px; width: 18px; height: 18px;
+  display: grid; place-items: center; border-radius: 50%;
+  background: rgba(10, 12, 15, 0.78); border: 1px solid var(--green);
+  color: var(--green); font-size: 11px; font-weight: 700; line-height: 1;
+  pointer-events: none; backdrop-filter: blur(4px);
+}
+.tile.picked { border-color: rgba(88, 196, 128, 0.55); }
+.tile.picked.selected { border-color: var(--accent); }
 .tile.paired .thumb::after {
   content: ''; position: absolute; right: 6px; bottom: 6px; width: 12px; height: 12px;
   border: 1.5px solid rgba(255, 255, 255, 0.55); border-radius: 2px; pointer-events: none;
@@ -330,10 +337,6 @@ button { cursor: pointer; }
 .editor-tools { margin-left: auto; display: flex; align-items: center; gap: 6px; }
 .tool-sep { width: 1px; height: 18px; background: var(--line-2); margin: 0 3px; }
 
-.rating { display: inline-flex; gap: 1px; margin-right: 2px; }
-.rating button { background: none; border: 0; color: #454d58; font-size: 14px; padding: 0 1px; line-height: 1; }
-.rating button.on { color: var(--accent); }
-.rating button:hover { color: #ffd28f; }
 #ed-flag.on { color: var(--green); }
 #ed-flag.rejected { color: var(--red); }
 

@@ -71,11 +71,6 @@ export function metaLine(entry) {
   return bits.filter(Boolean).join('  ·  ');
 }
 
-export function stars(n) {
-  const v = Math.max(0, Math.min(5, Number(n) || 0));
-  return '★'.repeat(v) + '☆'.repeat(5 - v);
-}
-
 export function debounce(fn, ms = 250) {
   let timer = null;
   const wrapped = (...args) => {

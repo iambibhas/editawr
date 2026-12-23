@@ -25,10 +25,10 @@ A RAW-first photo organizer and editor for the desktop, built with Electron. It 
   - **Live thumbnail feedback**: while a folder's previews are generated you see a `Generating thumbnails… x/y` status pill and a spinner/shimmer on each pending tile; the queue is limited to the visible window so fast scrolling never floods a slow disk with hundreds of preview jobs. The editor filmstrip also virtualizes and generates missing thumbnails as you scroll.
   - EXIF capture time (with timezone offset), camera, lens, ISO, aperture, shutter, focal length, dimensions.
   - Fast thumbnails: RAW thumbnails come from the **embedded full-size JPEG preview**, not a demosaic — ~30 ms per NEF.
-  - Star ratings, pick/reject flags, search, filters, sorting, virtualized grid (only visible tiles exist in the DOM), filmstrip, right-click actions.
+  - Pick/reject flags, search, filters, sorting, virtualized grid (only visible tiles exist in the DOM), filmstrip, right-click actions.
   - **Blurry-photo detection**: **Find blurry** in the folder bar analyzes the current folder view (respecting “Include subfolders”, independent of sidebar filters) using cached 384 px thumbnails, scores sharpness with Laplacian variance over the detected subject region (or a center square when detail fills the frame), and marks blurry photos as rejects. Choose Lenient / Balanced / Strict sensitivity; photos already flagged as picks are skipped by default. Re-running on the same view replaces previous blur-based rejections while preserving manual rejects/picks.
   - Scan controls for large/slow libraries: **Stop** a running scan, **Speed up** (stop → enable fast metadata → rescan), index subfolders or top level only, skip specific folder names/relative paths, thumbnails on demand, and EXIF-less fast scans.
-  - Hidden (skipped) photos stay in the catalog with their ratings and edits and come back when the rules change.
+  - Hidden (skipped) photos stay in the catalog with their flags and edits and come back when the rules change.
   - RAW thumbnails read only the TIFF header plus the embedded JPEG (a few MB of a 20 MB NEF) instead of the whole file.
   - Edits are non-destructive and stored per file in the catalog (sidecar XMP is not written — see roadmap).
 
@@ -40,7 +40,7 @@ A RAW-first photo organizer and editor for the desktop, built with Electron. It 
   - Effects: vignette, film grain.
   - Crop with aspect presets and drag handles, 90° rotation, before/after, histogram (R/G/B/luma + clipped %).
   - Zoom/pan with fit ↔ 100%, and automatic full-resolution RAW re-decode when you zoom in.
-  - Presets, copy/paste settings, undo/redo, ratings, flags.
+  - Presets, copy/paste settings, undo/redo, flags.
   - Export to JPEG / PNG / TIFF / WebP with quality, long-edge resize and a filename template. Crop + rotation are baked in; RAW is re-decoded at full resolution for export.
 
 - **Fast and local**
@@ -162,7 +162,7 @@ The library is navigated like a file explorer:
 - Click a folder to show its photos. The **breadcrumbs** (with the **↑** button, `Alt+↑`, or clicking a crumb) move back up.
 - **Include subfolders** on the right of the breadcrumb bar widens the current folder to its whole subtree.
 - **All photos** at the top of the tree (or first breadcrumb) is the flat, recursive view of the library.
-- Search, star/flag filters and sorting always apply **inside the current folder scope**. If a search finds nothing, the empty state offers “Search all photos”.
+- Search, flag filters and sorting always apply **inside the current folder scope**. If a search finds nothing, the empty state offers “Search all photos”.
 - The selected folder is remembered per library (in local storage) and validated when folders change; if the root has no direct photos, the app opens on “All photos” so you don't land on an empty grid.
 - Folder rows/counts only include photos visible under **Scan settings** — if subfolders are not indexed, the tree tells you and links straight to the setting.
 
@@ -175,7 +175,7 @@ A 30k-file library on a spinning disk is a worst case for a scanner. EditAWr giv
 | Control | Effect |
 | --- | --- |
 | **Index photos in subfolders** (on by default) | Off: only files at the library root are scanned/shown. Subfolder entries stay in the catalog (hidden) and reappear when re-enabled. |
-| **Skip folders** | Comma-separated folder names or relative paths, e.g. `backup, 2023/Originals, screenshots`. Case-insensitive; works at any depth. Hidden photos keep ratings/edits. |
+| **Skip folders** | Comma-separated folder names or relative paths, e.g. `backup, 2023/Originals, screenshots`. Case-insensitive; works at any depth. Hidden photos keep flags/edits. |
 | **Load thumbnails on demand** (on by default) | Scan stores names/metadata only; thumbnails are built for visible tiles. Avoids reading/decoding every image up front. |
 | **Skip EXIF during scan** (off by default) | Scan records names, sizes and mtime only (fast). Camera/date/ISO metadata and thumbnails are filled in as you browse. |
 
@@ -249,7 +249,6 @@ JPEG/PNG/TIFF preview (sRGB) ─┴─► pass 1 (linear + display)
 | `Enter` | Open photo in viewer (or edit from viewer) |
 | `← ↑ → ↓` | Move selection / previous & next photo |
 | `Alt+↑` | Go up one folder |
-| `0–5` | Star rating |
 | `P` / `X` / `U` | Pick / reject / clear flag |
 | `[` `]` | Rotate 90° |
 | `\` | Before / after |
@@ -318,7 +317,7 @@ EDITAWR_TEST_RAW="C:/path/to/decodeable.NEF" \
 npm run test:e2e
 ```
 
-The E2E run verifies: JPEG editing, HE\* preview fallback, full-resolution HE\* export, LibRaw 16-bit RAW decode, an aggressive multi-slider render, cropped/rotated/resized full-res RAW export, rating persistence, and a card → library import.
+The E2E run verifies: JPEG editing, HE\* preview fallback, full-resolution HE\* export, LibRaw 16-bit RAW decode, an aggressive multi-slider render, cropped/rotated/resized full-res RAW export, flag persistence, and a card → library import.
 
 Unit tests that need real camera files are skipped unless the environment variables above are set. Test fixtures are read-only; everything else is written under `tmp/` (gitignored).
 

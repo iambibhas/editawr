@@ -31,12 +31,39 @@ test('catalog: set/patch/persist/reload', async () => {
   const cat = new Catalog({ userDataDir: dir, root: path.join(dir, 'lib') });
   await cat.load();
   cat.set('a/b.jpg', { rel: 'a/b.jpg', name: 'b.jpg', size: 10 });
-  cat.patch('a/b.jpg', { rating: 4 });
+  cat.patch('a/b.jpg', { flag: 'picked' });
   await cat.save();
   const cat2 = new Catalog({ userDataDir: dir, root: path.join(dir, 'lib') });
   await cat2.load();
-  assert.equal(cat2.get('a/b.jpg').rating, 4);
+  assert.equal(cat2.get('a/b.jpg').flag, 'picked');
   assert.equal(cat2.get('a/b.jpg').name, 'b.jpg');
+  fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 60 });
+});
+
+test('catalog: legacy ratings migrate 5-star entries to picks and drop rating', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'editawr-cat-migrate-'));
+  const root = path.join(dir, 'lib');
+  const cat = new Catalog({ userDataDir: dir, root });
+  await cat.load();
+  cat.set('five.jpg', { rel: 'five.jpg', name: 'five.jpg', rating: 5 });
+  cat.set('four.jpg', { rel: 'four.jpg', name: 'four.jpg', rating: 4, flag: 'rejected' });
+  cat.set('none.jpg', { rel: 'none.jpg', name: 'none.jpg', rating: 0 });
+  await cat.save();
+
+  const cat2 = new Catalog({ userDataDir: dir, root });
+  await cat2.load();
+  assert.equal(cat2.get('five.jpg').flag, 'picked');
+  assert.ok(!('rating' in cat2.get('five.jpg')));
+  assert.equal(cat2.get('four.jpg').flag, 'rejected');
+  assert.ok(!('rating' in cat2.get('four.jpg')));
+  assert.equal(cat2.get('none.jpg').flag, undefined);
+  assert.ok(!('rating' in cat2.get('none.jpg')));
+  await cat2.save();
+
+  const cat3 = new Catalog({ userDataDir: dir, root });
+  await cat3.load();
+  assert.equal(cat3.get('five.jpg').flag, 'picked');
+  assert.ok(!('rating' in cat3.get('five.jpg')));
   fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 60 });
 });
 
