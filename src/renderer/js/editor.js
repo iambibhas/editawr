@@ -38,7 +38,8 @@ export class Editor {
       zoomLabel: document.getElementById('zoom-label'),
       filename: document.getElementById('ed-filename'),
       meta: document.getElementById('ed-meta'),
-      flag: document.getElementById('ed-flag'),
+      pick: document.getElementById('ed-pick'),
+      reject: document.getElementById('ed-reject'),
       before: document.getElementById('ed-before'),
       reset: document.getElementById('ed-reset'),
       exportBtn: document.getElementById('ed-export'),
@@ -330,7 +331,8 @@ export class Editor {
     this.el.before.addEventListener('click', () => this.toggleBefore());
     this.el.reset.addEventListener('click', () => this.resetEdits());
     this.el.exportBtn.addEventListener('click', () => this.openExport());
-    this.el.flag.addEventListener('click', () => this.cycleFlag());
+    this.el.pick.addEventListener('click', () => this.toggleFlag('picked'));
+    this.el.reject.addEventListener('click', () => this.toggleFlag('rejected'));
 
     document.getElementById('ed-rot-left').addEventListener('click', () => this.rotate(-1));
     document.getElementById('ed-rot-right').addEventListener('click', () => this.rotate(1));
@@ -828,17 +830,16 @@ export class Editor {
   }
 
   _syncFlag(flag) {
-    const btn = this.el.flag;
-    btn.classList.toggle('on', flag === 'picked');
-    btn.classList.toggle('rejected', flag === 'rejected');
-    btn.title = flag === 'picked' ? 'Picked (P)' : flag === 'rejected' ? 'Rejected (X)' : 'Neither';
+    this.el.pick.classList.toggle('on', flag === 'picked');
+    this.el.reject.classList.toggle('on', flag === 'rejected');
+    this.el.pick.title = flag === 'picked' ? 'Picked (P) — click to clear' : 'Mark as pick (P)';
+    this.el.reject.title = flag === 'rejected' ? 'Rejected (X) — click to clear' : 'Reject (X)';
   }
 
-  async cycleFlag() {
+  async toggleFlag(kind) {
     if (!this.rel) return;
     const cur = state.byRel.get(this.rel)?.flag ?? this.entry?.flag;
-    const next = cur === 'picked' ? 'rejected' : cur === 'rejected' ? 'none' : 'picked';
-    await this.setFlag(next);
+    await this.setFlag(cur === kind ? 'none' : kind);
   }
 
   async setFlag(flag) {

@@ -2,6 +2,7 @@
 import { state, getPhoto, patchPhotoLocal, visiblePhotos, groupForRel } from './state.js';
 import { toast, showContextMenu } from './ui.js';
 import { metaLine, extOf } from './format.js';
+import { BirdDetector } from './bird.js';
 
 const MAX_PREVIEW_PIXELS = 2_600_000;
 const LOUPE_ZOOM = 1;
@@ -21,7 +22,8 @@ export class Viewer {
       zoomLabel: document.getElementById('viewer-zoom-label'),
       filename: document.getElementById('viewer-filename'),
       meta: document.getElementById('viewer-meta'),
-      flag: document.getElementById('viewer-flag'),
+      pick: document.getElementById('viewer-pick'),
+      reject: document.getElementById('viewer-reject'),
       back: document.getElementById('viewer-back'),
       edit: document.getElementById('viewer-edit'),
       openWith: document.getElementById('viewer-open-with'),
@@ -30,6 +32,9 @@ export class Viewer {
       filmstripWrap: document.getElementById('viewer-filmstrip-wrap'),
       loupeCanvas: document.getElementById('viewer-loupe-canvas'),
       loupeEmpty: document.getElementById('viewer-loupe-empty'),
+      detectBirds: document.getElementById('viewer-detect-birds'),
+      toggleBirds: document.getElementById('viewer-toggle-birds'),
+      birdStatus: document.getElementById('viewer-bird-status'),
     };
 
     this.rel = null; // file currently rendered (JPEG companion or preview source)
@@ -53,6 +58,13 @@ export class Viewer {
     this.loupeCtx = this.el.loupeCanvas?.getContext('2d') || null;
     this._loupePoint = null;
     this._viewRect = null;
+
+    this.imageUrl = null;
+    this._birdBoxes = [];
+    this._birdBusy = false;
+    this._birdsVisible = true;
+    this._birdJob = 0;
+    this.birdDetector = new BirdDetector();
 
     this._filmList = [];
     this._filmRange = null;
@@ -104,7 +116,10 @@ export class Viewer {
         { x: rect.left, y: rect.bottom + 4 },
       );
     });
-    this.el.flag.addEventListener('click', () => this.cycleFlag());
+    this.el.pick.addEventListener('click', () => this.toggleFlag('picked'));
+    this.el.reject.addEventListener('click', () => this.toggleFlag('rejected'));
+    this.el.detectBirds?.addEventListener('click', () => this.detectBirds());
+    this.el.toggleBirds?.addEventListener('click', () => this.toggleBirdBoxes());
 
     document.getElementById('viewer-zoom-in').addEventListener('click', () => this.zoomBy(1.4));
     document.getElementById('viewer-zoom-out').addEventListener('click', () => this.zoomBy(1 / 1.4));
@@ -192,6 +207,7 @@ export class Viewer {
     this.pan = { x: 0, y: 0 };
     this._loupePoint = null;
     this._viewRect = null;
+    this._resetBirdDetection();
     this._closeBitmap();
     this._renderLoupe();
     this.el.view.hidden = false;
@@ -205,6 +221,7 @@ export class Viewer {
       if (seq !== this.openSeq) return;
       const url = info.kind === 'raw' ? info.previewUrl : info.url;
       if (!url) throw new Error('Photo has no preview URL');
+      this.imageUrl = url;
       await this._loadBitmapFromUrl(url, seq);
       if (seq !== this.openSeq) return;
       if (!this.srcW || !this.srcH) throw new Error('Image has no dimensions');
@@ -240,8 +257,10 @@ export class Viewer {
     this.rel = null;
     this.groupRel = null;
     this.editRel = null;
+    this.imageUrl = null;
     this._loupePoint = null;
     this._viewRect = null;
+    this._resetBirdDetection();
     this._closeBitmap();
     this._renderLoupe();
     this._drag = null;
@@ -409,7 +428,129 @@ export class Viewer {
       return;
     }
     this._updateZoomLabel();
+    this._drawBirdBoxes();
     this._renderLoupe();
+  }
+
+  /* --------------------------- bird detection -------------------------- */
+
+  _resetBirdDetection() {
+    this._birdJob++;
+    this._birdBoxes = [];
+    this._birdBusy = false;
+    this._birdsVisible = true;
+    if (this.el.detectBirds) {
+      this.el.detectBirds.disabled = false;
+      this.el.detectBirds.textContent = 'Detect birds';
+    }
+    this._syncBirdToggle();
+    if (this.el.birdStatus) this.el.birdStatus.textContent = '';
+  }
+
+  _syncBirdToggle() {
+    const btn = this.el.toggleBirds;
+    if (!btn) return;
+    const hasBoxes = this._birdBoxes.length > 0;
+    btn.hidden = !hasBoxes;
+    btn.disabled = !hasBoxes;
+    btn.textContent = this._birdsVisible ? 'Hide boxes' : 'Show boxes';
+    btn.title = this._birdsVisible ? 'Hide bird boxes' : 'Show bird boxes';
+  }
+
+  toggleBirdBoxes() {
+    if (!this._birdBoxes.length) return;
+    this._birdsVisible = !this._birdsVisible;
+    this._syncBirdToggle();
+    this.requestRender();
+  }
+
+  _setBirdStatus(text) {
+    if (this.el.birdStatus) this.el.birdStatus.textContent = text || '';
+  }
+
+  async detectBirds() {
+    if (!this.bitmap || !this.imageUrl || !this.rel) return;
+    const job = ++this._birdJob;
+    this._birdBusy = true;
+    this._birdBoxes = [];
+    this._birdsVisible = true;
+    this._syncBirdToggle();
+    if (this.el.detectBirds) {
+      this.el.detectBirds.disabled = true;
+      this.el.detectBirds.textContent = 'Scanning…';
+    }
+    this._setBirdStatus('Scanning image…');
+    this.requestRender();
+    try {
+      const result = await this.birdDetector.detect(this.imageUrl, {
+        onProgress: (done, total) => {
+          if (job !== this._birdJob) return;
+          this._setBirdStatus(`Scanning ${Math.min(done + 1, total)}/${total}…`);
+        },
+      });
+      if (job !== this._birdJob) return;
+      this._birdBoxes = Array.isArray(result.boxes) ? result.boxes : [];
+      this._birdsVisible = true;
+      this._syncBirdToggle();
+      const n = this._birdBoxes.length;
+      this._setBirdStatus(n ? `${n} bird${n === 1 ? '' : 's'} detected` : 'No birds detected');
+      this.requestRender();
+    } catch (err) {
+      if (job !== this._birdJob) return;
+      console.error('[viewer] bird detection failed', err);
+      this._setBirdStatus('Detection failed');
+      toast('Bird detection failed', err.message, 'error', 8000);
+    } finally {
+      if (job === this._birdJob) {
+        this._birdBusy = false;
+        if (this.el.detectBirds) {
+          this.el.detectBirds.disabled = false;
+          this.el.detectBirds.textContent = 'Detect birds';
+        }
+      }
+    }
+  }
+
+  _drawBirdBoxes() {
+    if (!this._birdsVisible || !this._birdBoxes.length || !this._viewRect) return;
+    const ctx = this.ctx;
+    const canvas = this.el.canvas;
+    if (!ctx || !canvas.width || !canvas.height) return;
+    const view = this._viewRect;
+    const scale = this.renderScale || 1;
+    const line = Math.max(1.5, 2 * scale);
+    const fontPx = Math.round(12 * scale);
+    const pad = Math.round(4 * scale);
+
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(0, 0, canvas.width, canvas.height);
+    ctx.clip();
+    for (const b of this._birdBoxes) {
+      const x = ((b.x - view.x) / view.w) * canvas.width;
+      const y = ((b.y - view.y) / view.h) * canvas.height;
+      const w = (b.w / view.w) * canvas.width;
+      const h = (b.h / view.h) * canvas.height;
+      if (x + w < 0 || y + h < 0 || x > canvas.width || y > canvas.height) continue;
+      ctx.fillStyle = 'rgba(255, 179, 71, 0.12)';
+      ctx.fillRect(x, y, w, h);
+      ctx.strokeStyle = '#ffb347';
+      ctx.lineWidth = line;
+      ctx.strokeRect(x, y, w, h);
+
+      const label = `Bird ${Math.round((b.score || 0) * 100)}%`;
+      ctx.font = `600 ${fontPx}px -apple-system, "Segoe UI", sans-serif`;
+      const tw = ctx.measureText(label).width;
+      const labelH = fontPx + pad * 2;
+      let ly = y - labelH;
+      if (ly < 0) ly = y;
+      ctx.fillStyle = 'rgba(15, 17, 20, 0.82)';
+      ctx.fillRect(x, ly, tw + pad * 2, labelH);
+      ctx.fillStyle = '#ffb347';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(label, x + pad, ly + labelH / 2);
+    }
+    ctx.restore();
   }
 
   _maxZoom() {
@@ -482,21 +623,20 @@ export class Viewer {
   }
 
   _syncFlag(flag) {
-    const btn = this.el.flag;
-    btn.classList.toggle('on', flag === 'picked');
-    btn.classList.toggle('rejected', flag === 'rejected');
-    btn.title = flag === 'picked' ? 'Picked (P)' : flag === 'rejected' ? 'Rejected (X)' : 'Neither';
+    this.el.pick.classList.toggle('on', flag === 'picked');
+    this.el.reject.classList.toggle('on', flag === 'rejected');
+    this.el.pick.title = flag === 'picked' ? 'Picked (P) — click to clear' : 'Mark as pick (P)';
+    this.el.reject.title = flag === 'rejected' ? 'Rejected (X) — click to clear' : 'Reject (X)';
   }
 
   _actionRel() {
     return this.groupRel || this.rel;
   }
 
-  async cycleFlag() {
+  async toggleFlag(kind) {
     if (!this.rel) return;
     const cur = this._groupEntry()?.flag;
-    const next = cur === 'picked' ? 'rejected' : cur === 'rejected' ? 'none' : 'picked';
-    await this.setFlag(next);
+    await this.setFlag(cur === kind ? 'none' : kind);
   }
 
   async setFlag(flag) {

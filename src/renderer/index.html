@@ -144,7 +144,8 @@
             <span id="viewer-meta" class="muted"></span>
           </div>
           <div class="editor-tools">
-            <button class="icon-btn" id="viewer-flag" title="Pick / reject (P / X)">⚑</button>
+            <button class="btn ghost flag-btn flag-pick" id="viewer-pick" title="Mark as pick (P)">✓ Pick</button>
+            <button class="btn ghost flag-btn flag-reject" id="viewer-reject" title="Reject (X)">✕ Reject</button>
             <span class="tool-sep"></span>
             <button class="btn ghost" id="viewer-open-with" title="Open with another app">Open with ▾</button>
             <button class="btn ghost danger" id="viewer-delete" title="Delete photo">Delete</button>
@@ -170,14 +171,13 @@
             <div id="viewer-loading" class="loading-overlay"><div class="spinner"></div><span id="viewer-loading-text">Loading photo…</span></div>
           </div>
           <aside id="viewer-loupe">
-            <div id="viewer-loupe-head">
-              <span>Loupe</span>
-              <span class="hud-pill">100%</span>
-            </div>
             <div id="viewer-loupe-wrap">
               <canvas id="viewer-loupe-canvas"></canvas>
               <div id="viewer-loupe-empty">Hover over the image</div>
             </div>
+            <button class="btn" id="viewer-detect-birds" title="Scan this photo for birds">Detect birds</button>
+            <button class="btn ghost" id="viewer-toggle-birds" title="Hide bird boxes" hidden>Hide boxes</button>
+            <div id="viewer-bird-status" class="loupe-status"></div>
           </aside>
         </div>
 
@@ -194,7 +194,8 @@
             <span id="ed-meta" class="muted"></span>
           </div>
           <div class="editor-tools">
-            <button class="icon-btn" id="ed-flag" title="Pick / reject (P / X)">⚑</button>
+            <button class="btn ghost flag-btn flag-pick" id="ed-pick" title="Mark as pick (P)">✓ Pick</button>
+            <button class="btn ghost flag-btn flag-reject" id="ed-reject" title="Reject (X)">✕ Reject</button>
             <span class="tool-sep"></span>
             <button class="icon-btn" id="ed-rot-left" title="Rotate left">⟲</button>
             <button class="icon-btn" id="ed-rot-right" title="Rotate right">⟳</button>

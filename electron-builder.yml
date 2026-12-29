@@ -11,6 +11,7 @@ files:
   - package.json
   - "!**/*.map"
   - "!**/node_modules/*/{CHANGELOG.md,README.md,readme.md,LICENSE,license}"
+  - "!node_modules/onnxruntime-web/**/*"
 
 asarUnpack:
   - node_modules/sharp/**/*
